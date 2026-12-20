@@ -584,6 +584,7 @@ export interface GameResult {
 }
 
 export interface LobbyMemberInfo {
+  id?: string;
   peerId: string;
   nickname: string;
   slimeId: SlimeId;

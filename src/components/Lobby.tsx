@@ -101,6 +101,11 @@ export const Lobby: React.FC<LobbyProps> = ({
     save.deckActives.length === DECK_ACTIVE_LIMIT &&
     save.deckPassives.length === DECK_PASSIVE_LIMIT;
 
+  const partyMembers = coopStatus.partyMembers ?? coopStatus.members;
+  const connectedGuests = partyMembers.filter((m) => !m.isHost);
+  const allGuestsReady = connectedGuests.length >= 1 && connectedGuests.every((g) => g.isReady);
+  const inCoopRoom = coopStatus.role !== 'solo';
+
   const handleTitleLogoClick = () => {
     const now = Date.now();
     if (now - logoLastClickRef.current > 1500) {
@@ -284,7 +289,11 @@ export const Lobby: React.FC<LobbyProps> = ({
     }
   };
 
-  const handleLaunch = (mode: CoopRole) => {
+  const handleStartGame = (launchMode: CoopRole) => {
+    const mode = launchMode === 'solo' ? 'SOLO' : 'COOP';
+    if (mode === 'COOP' && !allGuestsReady) return;
+    if (launchMode === 'guest') return;
+    if (launchMode === 'solo' && inCoopRoom) return;
     if (!deckComplete) {
       soundEngine.unlock();
       soundEngine.playPlayerHurt();
@@ -297,11 +306,13 @@ export const Lobby: React.FC<LobbyProps> = ({
     }
     soundEngine.unlock();
     soundEngine.playLevelUp();
-    if (mode === 'host' && coopStatus.connected) {
+    if (launchMode === 'host') {
+      if (!coopStatus.connected || !allGuestsReady) return;
       coopPeer.sendStartGame(save.selectedStage, save.selectedDifficulty, save.selectedSlime);
     }
-    onStartGame(mode, save.selectedStage, save.selectedDifficulty, save.selectedSlime);
+    onStartGame(launchMode, save.selectedStage, save.selectedDifficulty, save.selectedSlime);
   };
+  const handleLaunch = handleStartGame;
 
   const currentStage = STAGES.find((s) => s.id === save.selectedStage) ?? STAGES[0];
   const currentDiff = DIFFICULTIES.find((d) => d.id === save.selectedDifficulty) ?? DIFFICULTIES[1];
@@ -588,6 +599,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                       onClick={() => {
                         soundEngine.playClick();
                         onUpdateSave({ ...save, selectedSlime: activeSlimeDef.id });
+                        coopPeer.updateMySlime(activeSlimeDef.id);
                       }}
                       className={`pixel-btn flex-1 py-3 text-sm cursor-pointer ${
                         save.selectedSlime === activeSlimeDef.id
@@ -821,7 +833,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   stageId={currentStage.id}
                   difficulty={currentDiff.id}
                   slimeId={selectedSlimeDef.id}
-                  partyMembers={coopStatus.role !== 'solo' ? coopStatus.members : undefined}
+                  partyMembers={inCoopRoom ? partyMembers : undefined}
                 />
                 {/* Crisp top corner stage & difficulty chips */}
                 <div className="absolute top-2 left-2 px-1.5 py-0.5 bg-[#11131a]/85 border-2 border-[#facc15] text-[#fef08a] text-[10px]">
@@ -834,7 +846,9 @@ export const Lobby: React.FC<LobbyProps> = ({
                   {currentDiff.label}
                 </div>
                 <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] px-1.5 py-0.5 bg-[#11131a]/80 border border-[#334155]">
-                  <span className="text-[#f8fafc]">{selectedSlimeDef.name}</span>
+                  <span className="text-[#f8fafc]">
+                    {inCoopRoom ? `${partyMembers.length}인 파티 대기 중` : selectedSlimeDef.name}
+                  </span>
                   <span className="text-[#facc15] tabular-nums">골드 {currentDiff.goldMult}x</span>
                 </div>
               </div>
@@ -900,15 +914,17 @@ export const Lobby: React.FC<LobbyProps> = ({
                 </div>
               )}
 
-              <button
-                onClick={() => handleLaunch('solo')}
-                className={`pixel-btn w-full py-3.5 text-base flex items-center justify-center gap-2 cursor-pointer ${
-                  deckComplete ? 'bg-[#22c55e] text-[#052e16]' : 'bg-[#334155] text-[#cbd5e1]'
-                }`}
-              >
-                <Swords size={18} />
-                {deckComplete ? '솔로 출격 (SOLO)' : '스킬 편성 필요 (출격 불가)'}
-              </button>
+              {!inCoopRoom && (
+                <button
+                  onClick={() => handleLaunch('solo')}
+                  className={`pixel-btn w-full py-3.5 text-base flex items-center justify-center gap-2 cursor-pointer ${
+                    deckComplete ? 'bg-[#22c55e] text-[#052e16]' : 'bg-[#334155] text-[#cbd5e1]'
+                  }`}
+                >
+                  <Swords size={18} />
+                  {deckComplete ? '솔로 출격 (SOLO)' : '스킬 편성 필요 (출격 불가)'}
+                </button>
+              )}
 
               {/* Co-op Multiplayer Section */}
               <div
@@ -965,16 +981,16 @@ export const Lobby: React.FC<LobbyProps> = ({
                     </div>
                     <div className="flex flex-col gap-1.5 border-t border-b border-[#252f4a] py-2">
                       <div className="text-[#e2e8f0] flex items-center justify-between text-[11px] tabular-nums">
-                        <span>파티원 ({coopStatus.members.length}/4)</span>
-                        {coopStatus.totalGuestCount > 0 && (
-                          <span className={coopStatus.allGuestsReady ? 'text-[#4ade80]' : 'text-[#fbbf24]'}>
-                            준비 {coopStatus.readyGuestCount}/{coopStatus.totalGuestCount}
+                        <span>파티원 ({partyMembers.length}/4)</span>
+                        {connectedGuests.length > 0 && (
+                          <span className={allGuestsReady ? 'text-[#4ade80]' : 'text-[#fbbf24]'}>
+                            준비 {connectedGuests.filter((g) => g.isReady).length}/{connectedGuests.length}
                           </span>
                         )}
                       </div>
-                      {coopStatus.members.map((m) => (
+                      {partyMembers.map((m) => (
                         <div
-                          key={m.peerId}
+                          key={m.id ?? m.peerId}
                           className="flex items-center justify-between gap-2 px-2 py-1 bg-[#141a29] border border-[#252f4a] text-[11px]"
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -1006,21 +1022,21 @@ export const Lobby: React.FC<LobbyProps> = ({
 
                     {coopStatus.role === 'host' && (
                       <button
-                        disabled={!coopStatus.connected || !coopStatus.allGuestsReady || !deckComplete}
-                        onClick={() => handleLaunch('host')}
-                        className={`pixel-btn w-full py-2.5 text-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                          coopStatus.connected && coopStatus.allGuestsReady && deckComplete
-                            ? 'bg-[#facc15] text-[#11131a] pixel-selected-gold'
-                            : 'bg-[#334155] text-[#cbd5e1]'
+                        disabled={!coopStatus.connected || !allGuestsReady || !deckComplete}
+                        onClick={() => handleStartGame('host')}
+                        className={`pixel-btn w-full py-2.5 text-sm ${
+                          coopStatus.connected && allGuestsReady && deckComplete
+                            ? 'bg-[#facc15] text-[#11131a] pixel-selected-gold cursor-pointer'
+                            : 'bg-[#334155] text-[#94a3b8] opacity-60 cursor-not-allowed'
                         }`}
                       >
                         {!deckComplete
                           ? '스킬 편성 완료 필요'
-                          : !coopStatus.connected
+                          : !coopStatus.connected || connectedGuests.length < 1
                             ? '동료 접속 대기 중...'
-                            : !coopStatus.allGuestsReady
-                              ? `팀원 준비 대기 중... (${coopStatus.readyGuestCount}/${coopStatus.totalGuestCount})`
-                              : '⚔️ 멀티 출격 시작!'}
+                            : !allGuestsReady
+                              ? `팀원 준비 대기 중... (${connectedGuests.filter((g) => g.isReady).length}/${connectedGuests.length})`
+                              : '⚔️ 멀티 출격 시작'}
                       </button>
                     )}
                     {coopStatus.role === 'guest' && (
@@ -1109,14 +1125,26 @@ export const Lobby: React.FC<LobbyProps> = ({
               덱: 액티브 {save.deckActives.length}/{DECK_ACTIVE_LIMIT} · 패시브 {save.deckPassives.length}/{DECK_PASSIVE_LIMIT}
             </span>
           </div>
-          <button
-            onClick={() => handleLaunch('solo')}
-            className={`pixel-btn px-6 py-2 text-sm cursor-pointer whitespace-nowrap ${
-              deckComplete ? 'bg-[#16a34a] text-[#fefce8]' : 'bg-[#7f1d1d] text-[#fecaca]'
-            }`}
-          >
-            {deckComplete ? '바로 솔로 출격' : '스킬 편성 미완료'}
-          </button>
+          {inCoopRoom ? (
+            <button
+              onClick={() => {
+                soundEngine.playClick();
+                setTab('deploy');
+              }}
+              className="pixel-btn px-6 py-2 text-sm cursor-pointer whitespace-nowrap bg-[#0284c7] text-[#fefce8]"
+            >
+              출격 대기실 ({partyMembers.length}/4) →
+            </button>
+          ) : (
+            <button
+              onClick={() => handleStartGame('solo')}
+              className={`pixel-btn px-6 py-2 text-sm cursor-pointer whitespace-nowrap ${
+                deckComplete ? 'bg-[#16a34a] text-[#fefce8]' : 'bg-[#7f1d1d] text-[#fecaca]'
+              }`}
+            >
+              {deckComplete ? '바로 솔로 출격' : '스킬 편성 미완료'}
+            </button>
+          )}
         </footer>
       )}
 

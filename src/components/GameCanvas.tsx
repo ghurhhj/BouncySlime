@@ -189,6 +189,7 @@ const TeammateMiniPortrait: React.FC<{ slimeId: SlimeId; evoStage: 1 | 2 | 3; is
 const WORLD_HALF = 2250; // 4500 x 4500 playable arena
 const WORLD_CLAMP = WORLD_HALF - 38;
 const LEVEL_UP_TIME_LIMIT = 15.0;
+const REPULSION_BARRIER_RADIUS = 150;
 
 const formatTime = (sec: number): string => {
   const s = Math.max(0, Math.floor(sec));
@@ -323,6 +324,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const pauseOpenRef = useRef(false);
   const modalBlockingPauseRef = useRef(false);
   const levelUpOptionsRef = useRef<LevelUpOption[] | null>(null);
+  const levelUpModalOpenRef = useRef(false);
   const levelUpAutoPickedRef = useRef(false);
   const isSoloMode = mode === 'solo';
 
@@ -446,22 +448,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     particles: Particle[];
   } | null>(null);
 
-  // Trigger 0.4s glowing blue repulsion barrier when closing Level-Up or Evolution modal
+  // Trigger 0.4s glowing blue repulsion barrier (150px radius) when closing Level-Up or Evolution modal
   const activateRepulsionBarrier = useCallback(() => {
     const w = worldRef.current;
     if (!w) return;
     w.player.barrierTimer = 0.4;
-    w.player.barrierRadius = 120;
+    w.player.barrierRadius = REPULSION_BARRIER_RADIUS;
     w.player.invulnTimer = Math.max(w.player.invulnTimer, 0.45);
     soundEngine.playBarrier();
     for (const e of w.enemies) {
       const dx = e.x - w.player.x;
       const dy = e.y - w.player.y;
       const dist = Math.hypot(dx, dy) || 1;
-      if (dist < 120 + e.radius) {
+      const minDist = REPULSION_BARRIER_RADIUS + e.radius;
+      if (dist < minDist) {
         const nx = dx / dist;
         const ny = dy / dist;
-        const targetDist = 128 + e.radius;
+        const targetDist = minDist + 6;
         e.x = w.player.x + nx * targetDist;
         e.y = w.player.y + ny * targetDist;
         e.vx += nx * 160;
@@ -471,7 +474,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     w.projectiles = w.projectiles.filter((pr) => {
       if (!pr.fromEnemy) return true;
       const d = Math.hypot(pr.x - w.player.x, pr.y - w.player.y);
-      if (d <= 125) {
+      if (d <= REPULSION_BARRIER_RADIUS + pr.radius) {
         w.evadedCountRun++;
         return false;
       }
@@ -744,8 +747,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       const opts = buildLevelUpOptions(p);
       soundEngine.playLevelUp();
-      pausedByModalRef.current = true;
-      p.invulnTimer = 999;
+      // Do NOT pause the world/enemies/timer during Level-Up (keeps Solo & Co-op real-time and synced!)
+      levelUpModalOpenRef.current = true;
+      p.barrierRadius = REPULSION_BARRIER_RADIUS;
+      p.invulnTimer = Math.max(p.invulnTimer, 0.5);
       setLevelUpOptions(opts);
     },
     [buildLevelUpOptions, addFloatingText]
@@ -772,7 +777,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       p.evoProgress = progress;
 
       const target = p.evoStage === 1 ? slimeDef.evolution.stage2Target : slimeDef.evolution.stage3Target;
-      if (progress >= target && !pausedByModalRef.current && !gameOverRef.current) {
+      if (progress >= target && !pausedByModalRef.current && !levelUpModalOpenRef.current && !gameOverRef.current) {
         const fromStage = p.evoStage;
         const toStage = (fromStage + 1) as 2 | 3;
         p.evoStage = toStage;
@@ -826,8 +831,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         openLevelUpModal(p);
         return;
       }
+      if (p.xp >= p.xpToNext) {
+        p.xp -= p.xpToNext;
+        p.level += 1;
+        p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
+        openLevelUpModal(p);
+        return;
+      }
+      levelUpModalOpenRef.current = false;
       setLevelUpOptions(null);
-      pausedByModalRef.current = false;
       p.invulnTimer = 0;
       activateRepulsionBarrier();
       checkEvolution(p);
@@ -860,8 +872,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       openLevelUpModal(p);
       return;
     }
+    if (p.xp >= p.xpToNext) {
+      p.xp -= p.xpToNext;
+      p.level += 1;
+      p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
+      openLevelUpModal(p);
+      return;
+    }
+    levelUpModalOpenRef.current = false;
     setLevelUpOptions(null);
-    pausedByModalRef.current = false;
     p.invulnTimer = 0;
     activateRepulsionBarrier();
     checkEvolution(p);
@@ -870,6 +889,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   // 15.0s real-time countdown timer for the 3-Choice Level-Up Modal
   useEffect(() => {
     levelUpOptionsRef.current = levelUpOptions;
+    levelUpModalOpenRef.current = Boolean(levelUpOptions && levelUpOptions.length > 0);
     if (!levelUpOptions || levelUpOptions.length === 0) {
       levelUpAutoPickedRef.current = false;
       setLevelUpTimer(LEVEL_UP_TIME_LIMIT);
@@ -1001,7 +1021,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       p.xp = 0;
       p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
       setEvoCutscene(null);
-      if (pausedByModalRef.current && levelUpOptions) {
+      if (levelUpModalOpenRef.current) {
         pendingQaLevelUpsRef.current += count;
       } else {
         pendingQaLevelUpsRef.current += Math.max(0, count - 1);
@@ -1028,6 +1048,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (p.slimeId === 'mecha' && targetStage === 3) p.mechaOverheated = 0;
       if (p.slimeId === 'golem') p.rockArmor = targetStage === 1 ? 0 : targetStage === 2 ? 3 : 5;
       if (p.slimeId === 'mirror') p.mirrorWards = targetStage === 3 ? 4 : 2;
+      levelUpModalOpenRef.current = false;
       setLevelUpOptions(null);
       pendingQaLevelUpsRef.current = 0;
 
@@ -1588,7 +1609,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const w = worldRef.current;
       if (!w) return;
       const p = w.player;
-      if (p.isGhost || p.invulnTimer > 0 || p.barrierTimer > 0 || pausedByModalRef.current || gameOverRef.current) {
+      if (
+        p.isGhost ||
+        p.invulnTimer > 0 ||
+        p.barrierTimer > 0 ||
+        levelUpModalOpenRef.current ||
+        pausedByModalRef.current ||
+        gameOverRef.current
+      ) {
         return;
       }
 
@@ -1821,7 +1849,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         runGold: 0,
         invulnTimer: 0.6,
         barrierTimer: 0,
-        barrierRadius: 120,
+        barrierRadius: REPULSION_BARRIER_RADIUS,
         evoStage: 1,
         evoProgress: 0,
         hitFlash: 0,
@@ -1994,7 +2022,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
-      if (k === 'm' && !e.repeat && !pausedByModalRef.current && !gameOverRef.current) {
+      if (k === 'm' && !e.repeat && !pausedByModalRef.current && !levelUpModalOpenRef.current && !gameOverRef.current) {
         mapOpenRef.current = !mapOpenRef.current;
         setShowMap(mapOpenRef.current);
         return;
@@ -2642,13 +2670,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         const mods = getPlayerMods(p);
 
-        // Movement (WASD / Arrow Keys ONLY — no attack button, no dash button!)
+        // Movement (WASD / Arrow Keys ONLY — held still while selecting a Level-Up card inside the 150px shield)
         let ix = 0;
         let iy = 0;
-        if (keysRef.current.has('w') || keysRef.current.has('arrowup')) iy -= 1;
-        if (keysRef.current.has('s') || keysRef.current.has('arrowdown')) iy += 1;
-        if (keysRef.current.has('a') || keysRef.current.has('arrowleft')) ix -= 1;
-        if (keysRef.current.has('d') || keysRef.current.has('arrowright')) ix += 1;
+        if (!levelUpModalOpenRef.current) {
+          if (keysRef.current.has('w') || keysRef.current.has('arrowup')) iy -= 1;
+          if (keysRef.current.has('s') || keysRef.current.has('arrowdown')) iy += 1;
+          if (keysRef.current.has('a') || keysRef.current.has('arrowleft')) ix -= 1;
+          if (keysRef.current.has('d') || keysRef.current.has('arrowright')) ix += 1;
+        }
         isCurrentlyMoving = ix !== 0 || iy !== 0;
         if (isCurrentlyMoving) {
           const len = Math.hypot(ix, iy);
@@ -2881,12 +2911,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        if (p.barrierTimer > 0) {
+        // Active 150px Blue Repulsion Shield while Level-Up Modal is open OR for 0.4s after closing
+        const shieldActive = levelUpModalOpenRef.current || p.barrierTimer > 0;
+        if (shieldActive) {
+          const shieldR = REPULSION_BARRIER_RADIUS;
+          p.barrierRadius = shieldR;
+          if (levelUpModalOpenRef.current) {
+            p.invulnTimer = Math.max(p.invulnTimer, 0.45);
+          }
           for (const e of w.enemies) {
-            const d = Math.hypot(e.x - p.x, e.y - p.y) || 1;
-            if (d < 120 + e.radius) {
-              e.x = p.x + ((e.x - p.x) / d) * (124 + e.radius);
-              e.y = p.y + ((e.y - p.y) / d) * (124 + e.radius);
+            const dx = e.x - p.x;
+            const dy = e.y - p.y;
+            const d = Math.hypot(dx, dy);
+            const minDist = shieldR + e.radius;
+            if (d < minDist) {
+              const nx = d > 0.001 ? dx / d : Math.cos(e.id * 1.618);
+              const ny = d > 0.001 ? dy / d : Math.sin(e.id * 1.618);
+              const overlap = minDist - d;
+              const pushStep = Math.max(overlap * 0.35, Math.min(overlap, 420 * dt));
+              const targetDist = Math.min(minDist, d + pushStep);
+              e.x = p.x + nx * targetDist;
+              e.y = p.y + ny * targetDist;
+              // Strip inward velocity component so monsters glide cleanly along the perimeter
+              const vn = e.vx * nx + e.vy * ny;
+              if (vn < 0) {
+                e.vx -= vn * nx;
+                e.vy -= vn * ny;
+              }
+            }
+          }
+          for (let pi = w.projectiles.length - 1; pi >= 0; pi--) {
+            const pr = w.projectiles[pi];
+            if (!pr.fromEnemy) continue;
+            if (Math.hypot(pr.x - p.x, pr.y - p.y) <= shieldR + pr.radius) {
+              spawnParticles(pr.x, pr.y, '#7dd3fc', 5, 110, 3);
+              w.evadedCountRun++;
+              w.projectiles.splice(pi, 1);
             }
           }
         }
@@ -4670,7 +4730,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
 
           if (pr.fromEnemy) {
-            if (Math.hypot(pr.x - p.x, pr.y - p.y) <= pr.radius + 14) {
+            const pd = Math.hypot(pr.x - p.x, pr.y - p.y);
+            if ((levelUpModalOpenRef.current || p.barrierTimer > 0) && pd <= REPULSION_BARRIER_RADIUS + pr.radius) {
+              spawnParticles(pr.x, pr.y, '#7dd3fc', 5, 110, 3);
+              w.evadedCountRun++;
+              w.projectiles.splice(i, 1);
+              continue;
+            }
+            if (pd <= pr.radius + 14) {
               hurtPlayer(pr.damage, pr);
               if (pr.kind === 'sporeOrb' || pr.kind === 'iceArrow') {
                 playerDebuffRef.current.slowTimer = Math.max(playerDebuffRef.current.slowTimer, 1.2);
@@ -5100,7 +5167,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if (pk.kind === 'xp') {
               p.xp += Math.round(pk.value * mods.xpMult);
               soundEngine.playXp();
-              if (p.xp >= p.xpToNext) {
+              if (p.xp >= p.xpToNext && !levelUpModalOpenRef.current) {
                 p.xp -= p.xpToNext;
                 p.level += 1;
                 p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
@@ -5160,7 +5227,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               isGhost: p.isGhost,
               reviveProgress: p.reviveProgress,
               wobblePhase: p.wobblePhase,
-              barrierTimer: p.barrierTimer,
+              barrierTimer: levelUpModalOpenRef.current ? 0.4 : p.barrierTimer,
               diceValue: p.diceValue,
               rockArmor: p.rockArmor,
               mirrorWards: p.mirrorWards,
@@ -5808,6 +5875,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fillStyle = rp.isGhost ? '#fca5a5' : (rp.color ?? '#38bdf8');
           ctx.fillText(tag, Math.round(rp.x), Math.round(rp.y) - 35);
           ctx.restore();
+          if (rp.barrierTimer > 0) {
+            const rr = REPULSION_BARRIER_RADIUS;
+            const rRatio = Math.min(1, rp.barrierTimer / 0.4);
+            ctx.save();
+            ctx.fillStyle = `rgba(56, 189, 248, ${0.14 * rRatio})`;
+            ctx.beginPath();
+            ctx.arc(rp.x, rp.y, rr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = `rgba(125, 211, 252, ${0.9 * rRatio})`;
+            ctx.lineWidth = 5;
+            ctx.setLineDash([10, 6]);
+            ctx.beginPath();
+            ctx.arc(rp.x, rp.y, rr, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
           if (rp.isGhost) {
             ctx.save();
             ctx.strokeStyle = '#ef4444';
@@ -5842,19 +5925,41 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         overheated: p.mechaOverheated > 0,
       });
 
-      // 0.4s Blue Repulsion Barrier (radius 120px)
-      if (p.barrierTimer > 0) {
-        const ratio = p.barrierTimer / 0.4;
+      // Glowing Blue Pixel Repulsion Barrier (radius 150px) during Level-Up Modal + 0.4s after closing
+      if (levelUpModalOpenRef.current || p.barrierTimer > 0) {
+        const isModalShield = levelUpModalOpenRef.current;
+        const pulse = isModalShield ? 0.85 + Math.sin(w.time * 8) * 0.15 : Math.min(1, p.barrierTimer / 0.4);
+        const br = REPULSION_BARRIER_RADIUS;
         ctx.save();
-        ctx.fillStyle = `rgba(56, 189, 248, ${0.18 * ratio})`;
+        ctx.fillStyle = `rgba(37, 99, 235, ${0.14 * pulse})`;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 120, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, br, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = `rgba(186, 230, 253, ${0.95 * ratio})`;
-        ctx.lineWidth = 6;
+        ctx.fillStyle = `rgba(56, 189, 248, ${0.1 * pulse})`;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 120, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, br - 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(14, 165, 233, ${0.7 * pulse})`;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, br, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.strokeStyle = `rgba(186, 230, 253, ${0.96 * pulse})`;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 6]);
+        ctx.lineDashOffset = -(w.time * 64);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, br, 0, Math.PI * 2);
+        ctx.stroke();
+        // Crisp 4px pixel sparks orbiting the 150px perimeter
+        ctx.setLineDash([]);
+        ctx.fillStyle = `rgba(224, 242, 254, ${0.95 * pulse})`;
+        for (let k = 0; k < 16; k++) {
+          const ang = (k / 16) * Math.PI * 2 + w.time * 1.6;
+          const sx = Math.round(p.x + Math.cos(ang) * br) - 2;
+          const sy = Math.round(p.y + Math.sin(ang) * br) - 2;
+          ctx.fillRect(sx, sy, 4, 4);
+        }
         ctx.restore();
       }
 
@@ -6775,9 +6880,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         })}
       </div>
 
-      {/* Invulnerable 3-Choice Level-Up Modal (Ornate Gold Frame + 15s Countdown) */}
+      {/* Invulnerable 3-Choice Level-Up Modal (Non-Pausing World + 150px Blue Repulsion Barrier + 15s Countdown) */}
       {levelUpOptions && (
-        <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-40 bg-[#050b18]/35 flex items-center justify-center p-4">
           <div className="pixel-panel w-full max-w-3xl p-6 flex flex-col gap-4">
             {/* 15-Second Real-Time Countdown Bar */}
             <div className="flex flex-col gap-1.5">
@@ -6807,7 +6912,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             <div className="text-center border-b-2 border-[#d97706] pb-3">
               <div className="text-xs text-[#38bdf8] mb-1">
-                완전 무적 상태 · 슬롯 [전용 1] + [공용 {equippedCommonCount}/{MAX_COMBINED_COMMON_SLOTS}] · 최대 Lv.{MAX_COMMON_SKILL_LEVEL}
+                완전 무적 + 150px 파란 반발 결계 활성 · 슬롯 [전용 1] + [공용 {equippedCommonCount}/{MAX_COMBINED_COMMON_SLOTS}] · 최대 Lv.{MAX_COMMON_SKILL_LEVEL}
               </div>
               <h2 className="text-2xl text-[#fde047] pixel-text-outline">레벨 업! (Lv.{hud.level})</h2>
               {slimeId === 'gambler' && (

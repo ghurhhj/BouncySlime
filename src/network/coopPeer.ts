@@ -20,6 +20,7 @@ export interface CoopStatus {
   error: string | null;
   partnerSlime: SlimeId | null;
   members: LobbyMemberInfo[];
+  partyMembers: LobbyMemberInfo[];
   readyGuestCount: number;
   totalGuestCount: number;
   allGuestsReady: boolean;
@@ -50,7 +51,10 @@ class CoopPeerManager {
   private statusListeners: Set<CoopStatusListener> = new Set();
 
   private getOrderedMembers(): LobbyMemberInfo[] {
-    const list = Array.from(this.members.values());
+    const list = Array.from(this.members.values()).map((m) => ({
+      ...m,
+      id: m.id ?? m.peerId,
+    }));
     list.sort((a, b) => {
       if (a.isHost && !b.isHost) return -1;
       if (!a.isHost && b.isHost) return 1;
@@ -70,8 +74,24 @@ class CoopPeerManager {
     return { nickname: '동료', color: GUEST_COLORS[0] };
   }
 
+  private ensureSelfMember(): void {
+    if (this.role === 'solo' || !this.myPeerId) return;
+    if (!this.members.has(this.myPeerId)) {
+      this.members.set(this.myPeerId, {
+        id: this.myPeerId,
+        peerId: this.myPeerId,
+        nickname: this.myNickname || (this.role === 'host' ? '방장' : '동료'),
+        slimeId: this.mySlimeId,
+        isHost: this.role === 'host',
+        isReady: this.role === 'host' ? true : this.myReady,
+        color: this.role === 'host' ? HOST_COLOR : GUEST_COLORS[0],
+      });
+    }
+  }
+
   private broadcastRoster(): void {
     if (this.role !== 'host') return;
+    this.ensureSelfMember();
     const roster = this.getOrderedMembers();
     this.send({ type: 'lobby_roster', members: roster });
   }
@@ -81,7 +101,7 @@ class CoopPeerManager {
     const guests = ordered.filter((m) => !m.isHost);
     const readyGuestCount = guests.filter((m) => m.isReady).length;
     const totalGuestCount = guests.length;
-    const allGuestsReady = totalGuestCount > 0 && readyGuestCount === totalGuestCount;
+    const allGuestsReady = totalGuestCount >= 1 && guests.every((g) => g.isReady);
 
     return {
       role: this.role,
@@ -94,6 +114,7 @@ class CoopPeerManager {
       error: this.error,
       partnerSlime: this.partnerSlime,
       members: ordered,
+      partyMembers: ordered,
       readyGuestCount,
       totalGuestCount,
       allGuestsReady,
@@ -101,6 +122,10 @@ class CoopPeerManager {
   }
 
   public getMembers(): LobbyMemberInfo[] {
+    return this.getOrderedMembers();
+  }
+
+  public getPartyMembers(): LobbyMemberInfo[] {
     return this.getOrderedMembers();
   }
 
@@ -131,6 +156,7 @@ class CoopPeerManager {
         const existing = this.members.get(fromPeerId);
         const slot = existing ?? this.nextGuestSlot();
         this.members.set(fromPeerId, {
+          id: fromPeerId,
           peerId: fromPeerId,
           nickname: slot.nickname,
           slimeId: msg.slimeId,
@@ -139,17 +165,30 @@ class CoopPeerManager {
           color: slot.color,
         });
         this.broadcastRoster();
+      } else if (this.role === 'guest') {
+        // Immediately reflect the Host in guest's partyMembers before roster arrives
+        this.members.set(fromPeerId, {
+          id: fromPeerId,
+          peerId: fromPeerId,
+          nickname: msg.name || '방장',
+          slimeId: msg.slimeId,
+          isHost: true,
+          isReady: true,
+          color: HOST_COLOR,
+        });
+        this.ensureSelfMember();
       }
       this.emitStatus();
     } else if (msg.type === 'lobby_update' && this.role === 'host') {
       const existing = this.members.get(fromPeerId);
       const slot = existing ?? this.nextGuestSlot();
       this.members.set(fromPeerId, {
+        id: fromPeerId,
         peerId: fromPeerId,
         nickname: existing?.nickname ?? slot.nickname,
         slimeId: msg.slimeId,
         isHost: false,
-        isReady: msg.isReady,
+        isReady: Boolean(msg.isReady),
         color: slot.color,
       });
       this.partnerSlime = msg.slimeId;
@@ -158,14 +197,17 @@ class CoopPeerManager {
     } else if (msg.type === 'lobby_roster' && this.role === 'guest') {
       this.members.clear();
       for (const m of msg.members) {
-        this.members.set(m.peerId, m);
-        if (m.peerId === this.myPeerId) {
-          this.myNickname = m.nickname;
-          this.myReady = m.isReady;
-        } else if (m.isHost) {
-          this.partnerSlime = m.slimeId;
+        const entry: LobbyMemberInfo = { ...m, id: m.id ?? m.peerId };
+        this.members.set(entry.peerId, entry);
+        if (entry.peerId === this.myPeerId) {
+          this.myNickname = entry.nickname;
+          this.myReady = entry.isReady;
+        } else if (entry.isHost) {
+          this.partnerSlime = entry.slimeId;
         }
       }
+      // Never wipe self if host broadcast arrived before guest's join_info processed
+      this.ensureSelfMember();
       this.emitStatus();
     }
     this.messageListeners.forEach((fn) => fn(msg, fromPeerId));
@@ -202,10 +244,12 @@ class CoopPeerManager {
   }
 
   public updateMySlime(slimeId: SlimeId): void {
+    const changed = this.mySlimeId !== slimeId;
     this.mySlimeId = slimeId;
-    if (this.role === 'solo') return;
-    // Switching slime resets Ready state so no one gets caught off guard
-    this.myReady = false;
+    if (this.role === 'solo' || !changed) return;
+    // Switching slime resets guest Ready state so no one gets caught off guard
+    this.myReady = this.role === 'host';
+    this.ensureSelfMember();
     const self = this.members.get(this.myPeerId);
     if (self) {
       self.slimeId = slimeId;
@@ -228,9 +272,11 @@ class CoopPeerManager {
   public setMyReady(ready: boolean): void {
     if (this.role !== 'guest') return;
     this.myReady = ready;
+    this.ensureSelfMember();
     const self = this.members.get(this.myPeerId);
     if (self) {
       self.isReady = ready;
+      self.slimeId = this.mySlimeId;
     }
     this.send({
       type: 'lobby_update',
@@ -271,6 +317,7 @@ class CoopPeerManager {
         window.clearTimeout(timeout);
         this.myPeerId = id;
         this.members.set(id, {
+          id,
           peerId: id,
           nickname: '방장',
           slimeId: this.mySlimeId,
@@ -295,6 +342,18 @@ class CoopPeerManager {
         }
         this.bindConnection(conn);
         conn.on('open', () => {
+          if (!this.members.has(conn.peer)) {
+            const slot = this.nextGuestSlot();
+            this.members.set(conn.peer, {
+              id: conn.peer,
+              peerId: conn.peer,
+              nickname: slot.nickname,
+              slimeId: 'jelly',
+              isHost: false,
+              isReady: false,
+              color: slot.color,
+            });
+          }
           conn.send({
             type: 'join_info',
             peerId: this.myPeerId,
@@ -303,6 +362,7 @@ class CoopPeerManager {
             isReady: true,
           } satisfies CoopMessage);
           this.broadcastRoster();
+          this.emitStatus();
         });
       });
 
@@ -344,6 +404,7 @@ class CoopPeerManager {
       peer.on('open', (id) => {
         this.myPeerId = id;
         this.members.set(id, {
+          id,
           peerId: id,
           nickname: '동료',
           slimeId: this.mySlimeId,
@@ -395,6 +456,8 @@ class CoopPeerManager {
   }
 
   public sendStartGame(stageId: StageId, difficulty: DifficultyId, hostSlime: SlimeId): void {
+    const status = this.getStatus();
+    if (this.role === 'host' && !status.allGuestsReady) return;
     this.send({ type: 'start_game', stageId, difficulty, hostSlime });
   }
 

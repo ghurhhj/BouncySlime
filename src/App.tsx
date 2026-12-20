@@ -3,6 +3,7 @@ import { CoopRole, DifficultyId, GameResult, GameSettings, SaveData, SlimeId, St
 import { loadSaveData, persistSaveData } from './utils/storage';
 import { SHOP_SKILL_IDS } from './data/skills';
 import { soundEngine } from './utils/soundEngine';
+import { coopPeer } from './network/coopPeer';
 import { TitleScreen } from './components/TitleScreen';
 import { Lobby } from './components/Lobby';
 import { GameCanvas } from './components/GameCanvas';
@@ -55,6 +56,7 @@ export default function App() {
 
   const handleStartGame = useCallback(
     (mode: CoopRole, stageId: StageId, difficulty: DifficultyId, slimeId: SlimeId) => {
+      if (mode === 'host' && !coopPeer.getStatus().allGuestsReady) return;
       setSession({ mode, stageId, difficulty, slimeId });
       setScreen('game');
     },

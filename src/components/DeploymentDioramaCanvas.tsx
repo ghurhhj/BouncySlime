@@ -34,13 +34,17 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
   height = 208,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const showParty = Boolean(partyMembers && partyMembers.length > 1);
+  const partyMembersRef = useRef<LobbyMemberInfo[] | undefined>(partyMembers);
+  partyMembersRef.current = partyMembers;
+
+  const showParty = Boolean(partyMembers && partyMembers.length > 0);
   const partySlots = showParty && partyMembers ? partyMembers.slice(0, 4) : [];
   const slotPositions = (count: number): number[] => {
-    if (count === 1) return [LOGICAL_W / 2];
-    if (count === 2) return [50, 110];
-    if (count === 3) return [34, 80, 126];
-    return [24, 61, 99, 136];
+    const positions: number[] = [];
+    for (let i = 0; i < count; i++) {
+      positions.push(((i + 1) / (count + 1)) * LOGICAL_W);
+    }
+    return positions;
   };
 
   useEffect(() => {
@@ -493,23 +497,25 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
         }
       }
 
-      // ── 4. FOREGROUND SELECTED SLIME(S) (calm gentle idle breathing) ──
-      if (showParty && partySlots.length > 0) {
-        const xs = slotPositions(partySlots.length);
-        const slimeScale = partySlots.length >= 4 ? 1.05 : partySlots.length === 3 ? 1.2 : 1.32;
-        const shadowW = partySlots.length >= 4 ? 19 : partySlots.length === 3 ? 22 : 24;
-        partySlots.forEach((member, idx) => {
+      // ── 4. FOREGROUND SELECTED SLIME(S) (every connected party member side-by-side) ──
+      const liveParty = partyMembersRef.current;
+      if (liveParty && liveParty.length > 0) {
+        const slots = liveParty.slice(0, 4);
+        const xs = slotPositions(slots.length);
+        const slimeScale = slots.length >= 4 ? 1.05 : slots.length === 3 ? 1.18 : slots.length === 2 ? 1.32 : 1.5;
+        const shadowW = slots.length >= 4 ? 19 : slots.length === 3 ? 22 : slots.length === 2 ? 24 : 28;
+        slots.forEach((member, idx) => {
           const sx = xs[idx];
           ctx.fillStyle = 'rgba(10, 12, 20, 0.45)';
           ctx.fillRect(Math.round(sx - shadowW / 2), 84, shadowW, 4);
           drawPixelSlime(ctx, {
             x: sx,
-            y: 76,
+            y: slots.length === 1 ? 74 : 76,
             slimeId: member.slimeId,
             evoStage: 1,
             scale: slimeScale,
             time: t + idx * 0.45,
-            facingX: idx < partySlots.length / 2 ? 1 : -1,
+            facingX: slots.length === 1 ? 1 : idx < slots.length / 2 ? 1 : -1,
             isMoving: false,
           });
         });
@@ -556,9 +562,11 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [stageId, difficulty, slimeId, partyMembers]);
+  }, [stageId, difficulty, slimeId]);
 
   const badgeXs = showParty ? slotPositions(partySlots.length) : [];
+  const badgeBottomPct =
+    partySlots.length >= 4 ? '44%' : partySlots.length === 3 ? '46%' : partySlots.length === 2 ? '48%' : '52%';
 
   return (
     <div className="relative w-full" style={{ maxWidth: width }}>
@@ -572,11 +580,11 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
       {showParty &&
         partySlots.map((member, idx) => (
           <div
-            key={member.peerId}
+            key={member.id ?? member.peerId}
             className="pointer-events-none absolute flex flex-col items-center gap-0.5 -translate-x-1/2"
             style={{
               left: `${(badgeXs[idx] / LOGICAL_W) * 100}%`,
-              top: '27%',
+              bottom: badgeBottomPct,
             }}
           >
             <span
