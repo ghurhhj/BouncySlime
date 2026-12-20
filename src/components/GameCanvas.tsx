@@ -60,6 +60,7 @@ import {
   SHADOW_CLONE_SPEC,
   STAGES,
   STAGE_MAP,
+  getPartyScaling,
 } from '../data/stages';
 import {
   drawBossAltar,
@@ -87,6 +88,7 @@ interface GameCanvasProps {
   stageId: StageId;
   difficulty: DifficultyId;
   slimeId: SlimeId;
+  partyCount?: number;
   onToggleMute: () => void;
   onUpdateSettings: (next: GameSettings) => void;
   onFinishRun: (nextSave: SaveData, result: GameResult) => void;
@@ -293,6 +295,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   stageId,
   difficulty,
   slimeId,
+  partyCount,
   onToggleMute,
   onUpdateSettings,
   onFinishRun,
@@ -308,6 +311,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const stage = STAGE_MAP[stageId];
   const diff = DIFFICULTY_MAP[difficulty];
   const slimeDef = SLIME_MAP[slimeId];
+  const lockedPartyCountRef = useRef<number>(
+    mode === 'solo'
+      ? 1
+      : Math.max(2, Math.min(4, partyCount ?? coopPeer.getPartyMembers().length))
+  );
+  const partyScale = getPartyScaling(lockedPartyCountRef.current);
 
   const [levelUpOptions, setLevelUpOptions] = useState<LevelUpOption[] | null>(null);
   const [rerollsLeft, setRerollsLeft] = useState(5);
@@ -324,7 +333,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const screenShakeEnabledRef = useRef(save.settings.lowSpecMode ? false : save.settings.screenShake);
   const showDamageNumbersRef = useRef(save.settings.showDamageNumbers);
   const lowSpecModeRef = useRef(save.settings.lowSpecMode);
-  const pendingCollectedDropIdsRef = useRef<Map<number, number>>(new Map());
+  const claimedDropIdsRef = useRef<Set<string>>(new Set());
   const reviveAccumRef = useRef<Map<string, number>>(new Map());
   const pauseOpenRef = useRef(false);
   const modalBlockingPauseRef = useRef(false);
@@ -968,7 +977,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           : 1 + w.time / 280;
       const eliteMult = eliteBoost ? 1.35 : 1.0;
       const chestMult = 1 + w.chestsOpened * 0.05;
-      const maxHp = Math.round(spec.hp * diff.enemyHpMult * timeScale * eliteMult * chestMult * wraithHpMult);
+      const maxHp = Math.round(
+        spec.hp *
+          diff.enemyHpMult *
+          partyScale.enemyHpMult *
+          timeScale *
+          eliteMult *
+          chestMult *
+          wraithHpMult
+      );
       const speedVal = isScaledWraith
         ? Math.min(320, 165 + wraithExtraMin * 12)
         : spec.speed * diff.enemySpdMult * (eliteBoost ? 1.1 : 1);
@@ -984,7 +1001,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         maxHp,
         speed: speedVal,
         damage: Math.round(
-          spec.damage * diff.enemyDmgMult * (eliteBoost ? 1.15 : 1) * chestMult * wraithDmgMult
+          spec.damage *
+            diff.enemyDmgMult *
+            partyScale.enemyDmgMult *
+            (eliteBoost ? 1.15 : 1) *
+            chestMult *
+            wraithDmgMult
         ),
         radius: eliteBoost ? spec.radius + 2 : spec.radius,
         xp: Math.round(spec.xp * (eliteBoost ? 1.3 : 1)),
@@ -1760,6 +1782,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     bossHazardsRef.current = [];
     enemyZonesRef.current = [];
     playerDebuffRef.current = { slowTimer: 0, rootTimer: 0, stunTimer: 0 };
+    claimedDropIdsRef.current.clear();
+    reviveAccumRef.current.clear();
     setRerollsLeft(5);
     setSkipsLeft(2);
 
@@ -2018,8 +2042,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           });
         }
       } else if (msg.type === 'drop_claimed' && mode === 'guest') {
+        const dropKey = String(msg.dropId);
+        const alreadyClaimed = claimedDropIdsRef.current.has(dropKey);
+        claimedDropIdsRef.current.add(dropKey);
         w.pickups = w.pickups.filter((pk) => pk.id !== msg.dropId);
-        if (msg.collectorId === w.player.id) {
+        if (!alreadyClaimed && msg.collectorId === w.player.id) {
           const p = w.player;
           const mods = getPlayerMods(p);
           if (msg.kind === 'xp') {
@@ -2059,17 +2086,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         if (msg.chests) w.chests = msg.chests;
         if (msg.chestsOpened !== undefined) w.chestsOpened = msg.chestsOpened;
-        if (msg.magnets) w.magnets = msg.magnets;
+        if (msg.magnets) {
+          const prevMagById = new Map(w.magnets.map((m) => [m.id, m]));
+          w.magnets = msg.magnets.map((m) => ({
+            ...m,
+            collected: m.collected || Boolean(prevMagById.get(m.id)?.collected),
+          }));
+        }
         if (msg.drops) {
-          const nowTs = Date.now();
-          pendingCollectedDropIdsRef.current.forEach((ts, id) => {
-            if (nowTs - ts > 1800) pendingCollectedDropIdsRef.current.delete(id);
-          });
+          const mods = getPlayerMods(w.player);
           const localById = new Map(w.pickups.map((pk) => [pk.id, pk]));
           w.pickups = msg.drops
-            .filter((d) => !pendingCollectedDropIdsRef.current.has(d.id))
+            .filter((d) => !claimedDropIdsRef.current.has(String(d.id)))
             .map((d) => {
               const existing = localById.get(d.id);
+              if (existing) {
+                const isLocalMagnetized = d.m === 1 || Boolean(existing.isMagnetized);
+                const distToLocal = Math.hypot(w.player.x - existing.x, w.player.y - existing.y);
+                const isLocalPulling =
+                  !w.player.isGhost && (isLocalMagnetized || distToLocal <= mods.pickupRadius + 16);
+                if (isLocalPulling) {
+                  // Never snap magnetized/pulling drops back to stale Host coordinates
+                  return {
+                    ...existing,
+                    value: d.v,
+                    isMagnetized: isLocalMagnetized,
+                  };
+                }
+                const snapDist = Math.hypot(d.x - existing.x, d.y - existing.y);
+                return {
+                  ...existing,
+                  x: snapDist > 400 ? d.x : existing.x + (d.x - existing.x) * 0.4,
+                  y: snapDist > 400 ? d.y : existing.y + (d.y - existing.y) * 0.4,
+                  value: d.v,
+                  isMagnetized: isLocalMagnetized,
+                };
+              }
               return {
                 id: d.id,
                 kind: d.k,
@@ -2077,8 +2129,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 y: d.y,
                 value: d.v,
                 life: 25,
-                bobPhase: existing?.bobPhase ?? (d.id % 6),
-                isMagnetized: d.m === 1 || Boolean(existing?.isMagnetized),
+                bobPhase: d.id % 6,
+                isMagnetized: d.m === 1,
               };
             });
         }
@@ -2181,6 +2233,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
           addFloatingText(w.player.x, w.player.y - 30, '부활 완료! (50% HP)', '#4ade80', 1.25);
         }
+      } else if (msg.type === 'RETURN_TO_LOBBY_KEEP_PARTY') {
+        soundEngine.playClick();
+        onExitToLobby('파티를 유지한 채 모두 로비로 이동했습니다! (준비 상태를 다시 확인하세요)');
       } else if (msg.type === 'disband_room') {
         soundEngine.playPlayerHurt();
         coopPeer.disconnect();
@@ -3191,28 +3246,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
 
           w.spawnTimer -= dt;
-          const cap = w.time >= 300 ? 120 : w.time >= 180 ? 90 : 65;
+          const baseCap = w.time >= 300 ? 120 : w.time >= 180 ? 90 : 65;
+          const cap = Math.min(200, Math.round(baseCap * partyScale.spawnCountMult));
           if (w.spawnTimer <= 0 && w.enemies.length < cap) {
             const meleePool = stage.enemies.filter((e) => !e.ranged);
             const safeMeleePool = meleePool.length > 0 ? meleePool : stage.enemies;
 
             if (w.time < 60) {
               w.spawnTimer = 1.6 / diff.spawnRateMult;
-              const pack = 2 + Math.floor(Math.random() * 2);
+              const pack = Math.max(
+                1,
+                Math.round((2 + Math.floor(Math.random() * 2)) * partyScale.spawnCountMult)
+              );
               for (let i = 0; i < pack; i++) {
                 const spec = safeMeleePool[Math.floor(Math.random() * safeMeleePool.length)];
                 spawnEnemyFromSpec(spec, false, false, undefined, false);
               }
             } else if (w.time < 180) {
               w.spawnTimer = 1.1 / diff.spawnRateMult;
-              const pack = 4 + Math.floor(Math.random() * 3);
+              const pack = Math.max(
+                1,
+                Math.round((4 + Math.floor(Math.random() * 3)) * partyScale.spawnCountMult)
+              );
               for (let i = 0; i < pack; i++) {
                 const spec = stage.enemies[Math.floor(Math.random() * stage.enemies.length)];
                 spawnEnemyFromSpec(spec, false, false, undefined, false);
               }
             } else if (w.time < 300) {
               w.spawnTimer = 0.7 / diff.spawnRateMult;
-              const pack = 7 + Math.floor(Math.random() * 4);
+              const pack = Math.max(
+                1,
+                Math.round((7 + Math.floor(Math.random() * 4)) * partyScale.spawnCountMult)
+              );
               for (let i = 0; i < pack; i++) {
                 const isSpectral = Math.random() < 0.35;
                 const spec = isSpectral
@@ -3223,7 +3288,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             } else {
               const extraMin = Math.max(0, Math.floor((w.time - 300) / 60));
               w.spawnTimer = Math.max(0.2, 0.45 - extraMin * 0.04);
-              const pack = 14;
+              const pack = Math.max(1, Math.round(14 * partyScale.spawnCountMult));
               for (let i = 0; i < pack; i++) {
                 spawnEnemyFromSpec(FALLEN_KNIGHT_SPIRIT, false, true, undefined, false);
               }
@@ -5403,9 +5468,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             pk.y += (dy / d) * 360 * dt;
           }
           if (d <= (pk.isMagnetized ? 28 : 22) && !p.isGhost) {
+            const dropKey = String(pk.id);
             if (mode === 'guest') {
-              if (!pendingCollectedDropIdsRef.current.has(pk.id)) {
-                pendingCollectedDropIdsRef.current.set(pk.id, Date.now());
+              if (!claimedDropIdsRef.current.has(dropKey)) {
+                claimedDropIdsRef.current.add(dropKey);
+                if (pk.kind === 'xp') {
+                  p.xp += Math.round(pk.value * mods.xpMult);
+                  soundEngine.playXp();
+                  if (p.xp >= p.xpToNext && !levelUpModalOpenRef.current) {
+                    p.xp -= p.xpToNext;
+                    p.level += 1;
+                    p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
+                    openLevelUpModal(p);
+                  }
+                } else if (pk.kind === 'gold' || pk.kind === 'bigGold') {
+                  if (w.time < 360) {
+                    const gained = Math.round(pk.value * mods.goldMult);
+                    p.runGold += gained;
+                    soundEngine.playCoin();
+                    addFloatingText(p.x, p.y - 22, `+${gained}G`, '#fbbf24', 0.9);
+                    if (p.slimeId === 'goblin') checkEvolution(p);
+                  }
+                } else if (pk.kind === 'heal') {
+                  p.hp = Math.min(p.maxHp, p.hp + pk.value);
+                  addFloatingText(p.x, p.y - 22, `+${pk.value} HP`, '#4ade80', 1.0);
+                  soundEngine.playCoin();
+                }
                 coopPeer.send({ type: 'collect_drop', dropId: pk.id, collectorId: p.id });
               }
               w.pickups.splice(i, 1);
@@ -7006,6 +7094,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   보스전 진행 중!
                 </div>
               )}
+              {partyScale.partyCount > 1 && (
+                <div
+                  className="px-2.5 py-1.5 bg-[#1e1b4b] border-2 border-[#6366f1] text-[11px] text-[#fde047] whitespace-nowrap tabular-nums"
+                  title={`적 HP ${partyScale.enemyHpMult.toFixed(2)}x · 적 DMG ${partyScale.enemyDmgMult.toFixed(2)}x · 스폰 ${partyScale.spawnCountMult.toFixed(1)}x`}
+                >
+                  👥 {partyScale.partyCount}인 협동 보정: 적 HP {partyScale.enemyHpMult.toFixed(2)}x
+                </div>
+              )}
             </div>
 
             {hud.bossSummoned && hud.bossMaxHp > 0 && (
@@ -7510,14 +7606,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  soundEngine.playPlayerHurt();
-                  coopPeer.disbandAndDisconnect('방장', () => {
-                    onExitToLobby('방장이 파티를 해산하여 모두 로비로 이동했습니다.');
-                  });
+                  soundEngine.playClick();
+                  coopPeer.returnAllToLobbyKeepParty('방장');
+                  onExitToLobby('파티를 유지한 채 모두 로비로 이동했습니다! (준비 상태를 다시 확인하세요)');
                 }}
-                className="pixel-btn w-full py-2 bg-[#b91c1c] text-[#fefce8] text-xs cursor-pointer"
+                className="pixel-btn w-full py-2 bg-[#0f766e] text-[#fefce8] text-xs cursor-pointer"
               >
-                💥 함께 나가기
+                🚪 파티원 함께 로비로 (파티 유지)
               </button>
             )}
             <button

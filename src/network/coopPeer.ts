@@ -209,6 +209,14 @@ class CoopPeerManager {
       // Never wipe self if host broadcast arrived before guest's join_info processed
       this.ensureSelfMember();
       this.emitStatus();
+    } else if (msg.type === 'RETURN_TO_LOBBY_KEEP_PARTY' && this.role === 'guest') {
+      this.myReady = false;
+      this.members.forEach((m) => {
+        if (!m.isHost) {
+          m.isReady = false;
+        }
+      });
+      this.emitStatus();
     }
     this.messageListeners.forEach((fn) => fn(msg, fromPeerId));
   }
@@ -455,10 +463,37 @@ class CoopPeerManager {
     });
   }
 
-  public sendStartGame(stageId: StageId, difficulty: DifficultyId, hostSlime: SlimeId): void {
+  public sendStartGame(
+    stageId: StageId,
+    difficulty: DifficultyId,
+    hostSlime: SlimeId,
+    partyCount?: number
+  ): void {
     const status = this.getStatus();
     if (this.role === 'host' && !status.allGuestsReady) return;
-    this.send({ type: 'start_game', stageId, difficulty, hostSlime });
+    const count = Math.max(1, Math.min(4, partyCount ?? status.partyMembers.length));
+    this.send({ type: 'start_game', stageId, difficulty, hostSlime, partyCount: count });
+  }
+
+  public resetAllGuestsReady(): void {
+    this.members.forEach((m) => {
+      if (!m.isHost) {
+        m.isReady = false;
+      }
+    });
+    if (this.role === 'guest') {
+      this.myReady = false;
+    }
+    if (this.role === 'host') {
+      this.broadcastRoster();
+    }
+    this.emitStatus();
+  }
+
+  public returnAllToLobbyKeepParty(hostNickname = '방장'): void {
+    if (this.role !== 'host') return;
+    this.resetAllGuestsReady();
+    this.send({ type: 'RETURN_TO_LOBBY_KEEP_PARTY', hostNickname });
   }
 
   public disbandAndDisconnect(hostNickname: string, onDone?: () => void): void {

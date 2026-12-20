@@ -16,7 +16,7 @@ import {
   SHOP_SKILL_IDS,
   getUpgradeCost,
 } from '../data/skills';
-import { DIFFICULTIES, STAGES } from '../data/stages';
+import { DIFFICULTIES, STAGES, getPartyScaling } from '../data/stages';
 import { drawSlimePreviewToCanvas } from '../utils/pixelArt';
 import { exportSaveCode, importSaveCode } from '../utils/storage';
 import { soundEngine } from '../utils/soundEngine';
@@ -37,7 +37,13 @@ interface LobbyProps {
   onUpdateSave: (next: SaveData) => void;
   onToggleMute: () => void;
   onUpdateSettings: (next: GameSettings) => void;
-  onStartGame: (mode: CoopRole, stageId: StageId, difficulty: DifficultyId, slimeId: SlimeId) => void;
+  onStartGame: (
+    mode: CoopRole,
+    stageId: StageId,
+    difficulty: DifficultyId,
+    slimeId: SlimeId,
+    partyCount?: number
+  ) => void;
 }
 
 type LobbyTab = 'slimes' | 'forge' | 'deck' | 'shop' | 'deploy';
@@ -98,7 +104,9 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const logoClickCountRef = useRef(0);
   const logoLastClickRef = useRef(0);
-  const [playModeChoice, setPlayModeChoice] = useState<'solo' | 'coop'>('solo');
+  const [playModeChoice, setPlayModeChoice] = useState<'solo' | 'coop'>(() =>
+    coopPeer.getStatus().role !== 'solo' ? 'coop' : 'solo'
+  );
   const [deckWarning, setDeckWarning] = useState<string | null>(null);
   const [disbandBanner, setDisbandBanner] = useState<string | null>(notice ?? null);
 
@@ -119,6 +127,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   const connectedGuests = partyMembers.filter((m) => !m.isHost);
   const allGuestsReady = connectedGuests.length >= 1 && connectedGuests.every((g) => g.isReady);
   const inCoopRoom = coopStatus.role !== 'solo';
+  const partyScaling = getPartyScaling(inCoopRoom ? partyMembers.length : 1);
 
   const handleTitleLogoClick = () => {
     const now = Date.now();
@@ -149,7 +158,11 @@ export const Lobby: React.FC<LobbyProps> = ({
     const unsubMsg = coopPeer.onMessage((msg) => {
       if (msg.type === 'start_game') {
         soundEngine.playClick();
-        onStartGame('guest', msg.stageId, msg.difficulty, save.selectedSlime);
+        onStartGame('guest', msg.stageId, msg.difficulty, save.selectedSlime, msg.partyCount);
+      } else if (msg.type === 'RETURN_TO_LOBBY_KEEP_PARTY') {
+        setPlayModeChoice('coop');
+        setDisbandBanner('파티를 유지한 채 모두 로비로 이동했습니다! (준비 상태를 다시 확인하세요)');
+        window.setTimeout(() => setDisbandBanner(null), 5500);
       } else if (msg.type === 'disband_room') {
         soundEngine.playPlayerHurt();
         coopPeer.disconnect();
@@ -327,9 +340,12 @@ export const Lobby: React.FC<LobbyProps> = ({
     soundEngine.playLevelUp();
     if (launchMode === 'host') {
       if (!coopStatus.connected || !allGuestsReady) return;
-      coopPeer.sendStartGame(save.selectedStage, save.selectedDifficulty, save.selectedSlime);
+      const lockedPartyCount = Math.max(2, Math.min(4, partyMembers.length));
+      coopPeer.sendStartGame(save.selectedStage, save.selectedDifficulty, save.selectedSlime, lockedPartyCount);
+      onStartGame(launchMode, save.selectedStage, save.selectedDifficulty, save.selectedSlime, lockedPartyCount);
+      return;
     }
-    onStartGame(launchMode, save.selectedStage, save.selectedDifficulty, save.selectedSlime);
+    onStartGame(launchMode, save.selectedStage, save.selectedDifficulty, save.selectedSlime, 1);
   };
   const handleLaunch = handleStartGame;
 
@@ -1007,6 +1023,14 @@ export const Lobby: React.FC<LobbyProps> = ({
                             준비 {connectedGuests.filter((g) => g.isReady).length}/{connectedGuests.length}
                           </span>
                         )}
+                      </div>
+                      <div className="px-2 py-1 bg-[#1e1b4b] border border-[#6366f1] text-[10px] text-[#e0e7ff] flex flex-wrap items-center justify-between gap-1 tabular-nums">
+                        <span className="text-[#fde047]">
+                          👥 {partyScaling.partyCount}인 협동 보정: 적 HP {partyScaling.enemyHpMult.toFixed(2)}x
+                        </span>
+                        <span className="text-[#a5b4fc]">
+                          DMG {partyScaling.enemyDmgMult.toFixed(2)}x · 스폰 {partyScaling.spawnCountMult.toFixed(1)}x
+                        </span>
                       </div>
                       {partyMembers.map((m) => (
                         <div

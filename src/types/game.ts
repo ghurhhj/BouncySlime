@@ -682,7 +682,7 @@ export type CoopMessage =
   | { type: 'join_info'; peerId?: string; slimeId: SlimeId; name: string; isReady?: boolean }
   | { type: 'lobby_update'; peerId: string; slimeId: SlimeId; isReady: boolean; nickname: string }
   | { type: 'lobby_roster'; members: LobbyMemberInfo[] }
-  | { type: 'start_game'; stageId: StageId; difficulty: DifficultyId; hostSlime: SlimeId }
+  | { type: 'start_game'; stageId: StageId; difficulty: DifficultyId; hostSlime: SlimeId; partyCount?: number }
   | {
       type: 'world_snap';
       time: number;
@@ -716,5 +716,6 @@ export type CoopMessage =
   | { type: 'chest_opened'; chestId: number; nickname: string; totalOpened: number; goldReward: number }
   | { type: 'revive_tick'; targetId: string; dt: number; reviverNickname?: string }
   | { type: 'revive_complete'; targetId: string; reviverNickname: string; revivesRemaining: number }
+  | { type: 'RETURN_TO_LOBBY_KEEP_PARTY'; hostNickname?: string }
   | { type: 'disband_room'; hostNickname: string }
   | { type: 'stage_end'; victory: boolean };

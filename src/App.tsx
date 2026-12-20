@@ -13,6 +13,7 @@ interface ActiveSession {
   stageId: StageId;
   difficulty: DifficultyId;
   slimeId: SlimeId;
+  partyCount?: number;
 }
 
 export default function App() {
@@ -56,9 +57,19 @@ export default function App() {
   }, []);
 
   const handleStartGame = useCallback(
-    (mode: CoopRole, stageId: StageId, difficulty: DifficultyId, slimeId: SlimeId) => {
+    (
+      mode: CoopRole,
+      stageId: StageId,
+      difficulty: DifficultyId,
+      slimeId: SlimeId,
+      partyCount?: number
+    ) => {
       if (mode === 'host' && !coopPeer.getStatus().allGuestsReady) return;
-      setSession({ mode, stageId, difficulty, slimeId });
+      const lockedPartyCount =
+        mode === 'solo'
+          ? 1
+          : Math.max(2, Math.min(4, partyCount ?? coopPeer.getPartyMembers().length));
+      setSession({ mode, stageId, difficulty, slimeId, partyCount: lockedPartyCount });
       setScreen('game');
     },
     []
@@ -92,6 +103,7 @@ export default function App() {
         stageId={session.stageId}
         difficulty={session.difficulty}
         slimeId={session.slimeId}
+        partyCount={session.partyCount}
         onToggleMute={handleToggleMute}
         onUpdateSettings={handleUpdateSettings}
         onFinishRun={handleFinishRun}

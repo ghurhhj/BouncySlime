@@ -75,6 +75,23 @@ export const DIFFICULTY_MAP: Record<DifficultyId, DifficultyConfig> = DIFFICULTI
   {} as Record<DifficultyId, DifficultyConfig>
 );
 
+export interface PartyScaling {
+  partyCount: 1 | 2 | 3 | 4;
+  enemyHpMult: number;
+  enemyDmgMult: number;
+  spawnCountMult: number;
+}
+
+export function getPartyScaling(partyCount: number): PartyScaling {
+  const clamped = Math.max(1, Math.min(4, Math.round(partyCount))) as 1 | 2 | 3 | 4;
+  return {
+    partyCount: clamped,
+    enemyHpMult: Number((1 + (clamped - 1) * 0.75).toFixed(2)),
+    enemyDmgMult: Number((1 + (clamped - 1) * 0.15).toFixed(2)),
+    spawnCountMult: Number((1 + (clamped - 1) * 0.4).toFixed(2)),
+  };
+}
+
 export const FALLEN_KNIGHT_SPIRIT: StageEnemySpec = {
   type: 'fallenKnightSpirit',
   name: '죽은 기사의 원혼',
