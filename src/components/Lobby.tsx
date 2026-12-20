@@ -32,6 +32,8 @@ import { DeploymentDioramaCanvas } from './DeploymentDioramaCanvas';
 
 interface LobbyProps {
   save: SaveData;
+  notice?: string | null;
+  onClearNotice?: () => void;
   onUpdateSave: (next: SaveData) => void;
   onToggleMute: () => void;
   onUpdateSettings: (next: GameSettings) => void;
@@ -72,6 +74,8 @@ const SlimePortrait: React.FC<{ slimeId: SlimeId; evoStage: 1 | 2 | 3; size?: nu
 
 export const Lobby: React.FC<LobbyProps> = ({
   save,
+  notice,
+  onClearNotice,
   onUpdateSave,
   onToggleMute,
   onUpdateSettings,
@@ -96,6 +100,16 @@ export const Lobby: React.FC<LobbyProps> = ({
   const logoLastClickRef = useRef(0);
   const [playModeChoice, setPlayModeChoice] = useState<'solo' | 'coop'>('solo');
   const [deckWarning, setDeckWarning] = useState<string | null>(null);
+  const [disbandBanner, setDisbandBanner] = useState<string | null>(notice ?? null);
+
+  useEffect(() => {
+    if (notice) {
+      setDisbandBanner(notice);
+      onClearNotice?.();
+      const t = window.setTimeout(() => setDisbandBanner(null), 5500);
+      return () => window.clearTimeout(t);
+    }
+  }, [notice, onClearNotice]);
 
   const deckComplete =
     save.deckActives.length === DECK_ACTIVE_LIMIT &&
@@ -136,6 +150,11 @@ export const Lobby: React.FC<LobbyProps> = ({
       if (msg.type === 'start_game') {
         soundEngine.playClick();
         onStartGame('guest', msg.stageId, msg.difficulty, save.selectedSlime);
+      } else if (msg.type === 'disband_room') {
+        soundEngine.playPlayerHurt();
+        coopPeer.disconnect();
+        setDisbandBanner('방장이 파티를 해산하여 모두 로비로 이동했습니다.');
+        window.setTimeout(() => setDisbandBanner(null), 5500);
       }
     });
     return () => {
@@ -834,6 +853,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   difficulty={currentDiff.id}
                   slimeId={selectedSlimeDef.id}
                   partyMembers={inCoopRoom ? partyMembers : undefined}
+                  lowSpec={save.settings.lowSpecMode}
                 />
                 {/* Crisp top corner stage & difficulty chips */}
                 <div className="absolute top-2 left-2 px-1.5 py-0.5 bg-[#11131a]/85 border-2 border-[#facc15] text-[#fef08a] text-[10px]">
@@ -1067,12 +1087,33 @@ export const Lobby: React.FC<LobbyProps> = ({
                         </div>
                       </div>
                     )}
-                    <button
-                      onClick={() => coopPeer.disconnect()}
-                      className="pixel-btn w-full py-1.5 bg-[#334155] text-[#f1f5f9] text-xs cursor-pointer"
-                    >
-                      연결 종료
-                    </button>
+                    <div className={`grid gap-2 ${coopStatus.role === 'host' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          coopPeer.disconnect();
+                        }}
+                        className="pixel-btn w-full py-1.5 bg-[#334155] text-[#f1f5f9] text-xs cursor-pointer"
+                      >
+                        🚪 나만 나가기
+                      </button>
+                      {coopStatus.role === 'host' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playPlayerHurt();
+                            coopPeer.disbandAndDisconnect('방장', () => {
+                              setDisbandBanner('방장이 파티를 해산하여 모두 로비로 이동했습니다.');
+                              window.setTimeout(() => setDisbandBanner(null), 5500);
+                            });
+                          }}
+                          className="pixel-btn w-full py-1.5 bg-[#b91c1c] text-[#fefce8] text-xs cursor-pointer"
+                        >
+                          💥 함께 나가기
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1104,6 +1145,20 @@ export const Lobby: React.FC<LobbyProps> = ({
           <SkillShopTab save={save} onUpdateSave={onUpdateSave} />
         )}
       </main>
+
+      {disbandBanner && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[65] px-5 py-2.5 bg-[#7f1d1d] border-[4px] border-[#fde047] text-[#fefce8] text-sm pixel-text-outline-sm flex items-center gap-3">
+          <span>💥 {disbandBanner}</span>
+          <button
+            type="button"
+            onClick={() => setDisbandBanner(null)}
+            className="text-[#fde047] cursor-pointer text-xs"
+            aria-label="닫기"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {deckWarning && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-5 py-2.5 bg-[#7f1d1d] border-[4px] border-[#fde047] text-[#fefce8] text-sm pixel-text-outline-sm">

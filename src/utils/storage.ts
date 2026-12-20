@@ -43,6 +43,7 @@ export const DEFAULT_SAVE: SaveData = {
     sfxVolume: 80,
     screenShake: true,
     showDamageNumbers: true,
+    lowSpecMode: false,
   },
   unlockedShopSkills: [],
   skillDuplicates: {},
@@ -100,6 +101,7 @@ function mergeWithDefault(raw: Partial<SaveData> | null): SaveData {
       screenShake: raw.settings?.screenShake !== undefined ? Boolean(raw.settings.screenShake) : true,
       showDamageNumbers:
         raw.settings?.showDamageNumbers !== undefined ? Boolean(raw.settings.showDamageNumbers) : true,
+      lowSpecMode: raw.settings?.lowSpecMode !== undefined ? Boolean(raw.settings.lowSpecMode) : false,
     },
     unlockedShopSkills: Array.isArray(raw.unlockedShopSkills)
       ? Array.from(new Set(raw.unlockedShopSkills.filter((id): id is SkillId => typeof id === 'string')))

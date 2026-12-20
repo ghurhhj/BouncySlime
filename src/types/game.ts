@@ -67,6 +67,7 @@ export interface GameSettings {
   sfxVolume: number; // 0..100
   screenShake: boolean;
   showDamageNumbers: boolean;
+  lowSpecMode: boolean;
 }
 
 export interface SaveData {
@@ -655,6 +656,15 @@ export interface CoopProjSnapshot {
   fe: number; // fromEnemy
 }
 
+export interface CoopDropSnapshot {
+  id: number;
+  k: 'xp' | 'gold' | 'bigGold' | 'heal';
+  x: number;
+  y: number;
+  v: number;
+  m?: number; // 1 if magnetized
+}
+
 export interface TreasureChestEntity {
   id: number;
   x: number;
@@ -678,12 +688,14 @@ export type CoopMessage =
       time: number;
       bossSummoned: boolean;
       wraithSwarm: boolean;
+      revivesRemaining?: number;
       altarX?: number;
       altarY?: number;
       altarCharge?: number;
       chests?: TreasureChestEntity[];
       chestsOpened?: number;
       magnets?: MapMagnetEntity[];
+      drops?: CoopDropSnapshot[];
       enemies: CoopEnemySnapshot[];
       projs: CoopProjSnapshot[];
       hostPlayer: RemotePlayerState;
@@ -691,8 +703,18 @@ export type CoopMessage =
     }
   | { type: 'guest_state'; player: RemotePlayerState }
   | { type: 'guest_damage_enemy'; enemyId: number; amount: number; crit: boolean; mark?: boolean }
+  | { type: 'collect_drop'; dropId: number; collectorId: string }
+  | {
+      type: 'drop_claimed';
+      dropId: number;
+      collectorId: string;
+      kind: 'xp' | 'gold' | 'bigGold' | 'heal';
+      value: number;
+    }
   | { type: 'guest_summon_boss' }
   | { type: 'guest_open_chest'; chestId: number; nickname: string }
   | { type: 'chest_opened'; chestId: number; nickname: string; totalOpened: number; goldReward: number }
-  | { type: 'revive_tick'; targetId: string; dt: number }
+  | { type: 'revive_tick'; targetId: string; dt: number; reviverNickname?: string }
+  | { type: 'revive_complete'; targetId: string; reviverNickname: string; revivesRemaining: number }
+  | { type: 'disband_room'; hostNickname: string }
   | { type: 'stage_end'; victory: boolean };

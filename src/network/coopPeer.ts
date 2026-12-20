@@ -461,6 +461,19 @@ class CoopPeerManager {
     this.send({ type: 'start_game', stageId, difficulty, hostSlime });
   }
 
+  public disbandAndDisconnect(hostNickname: string, onDone?: () => void): void {
+    if (this.role === 'host') {
+      this.send({ type: 'disband_room', hostNickname });
+      window.setTimeout(() => {
+        this.disconnect();
+        onDone?.();
+      }, 120);
+      return;
+    }
+    this.disconnect();
+    onDone?.();
+  }
+
   public disconnect(): void {
     this.connections.forEach((c) => {
       try {

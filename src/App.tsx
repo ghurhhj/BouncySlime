@@ -19,6 +19,7 @@ export default function App() {
   const [save, setSave] = useState<SaveData>(() => loadSaveData());
   const [screen, setScreen] = useState<'title' | 'lobby' | 'game'>('title');
   const [session, setSession] = useState<ActiveSession | null>(null);
+  const [lobbyNotice, setLobbyNotice] = useState<string | null>(null);
 
   useEffect(() => {
     soundEngine.setMuted(save.muted);
@@ -68,8 +69,9 @@ export default function App() {
     persistSaveData(nextSave);
   }, []);
 
-  const handleExitToLobby = useCallback(() => {
+  const handleExitToLobby = useCallback((notice?: string) => {
     setSession(null);
+    setLobbyNotice(notice ?? null);
     setScreen('lobby');
   }, []);
 
@@ -114,6 +116,8 @@ export default function App() {
   return (
     <Lobby
       save={save}
+      notice={lobbyNotice}
+      onClearNotice={() => setLobbyNotice(null)}
       onUpdateSave={handleUpdateSave}
       onToggleMute={handleToggleMute}
       onUpdateSettings={handleUpdateSettings}

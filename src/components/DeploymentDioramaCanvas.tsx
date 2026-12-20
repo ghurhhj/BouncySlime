@@ -8,6 +8,7 @@ interface DeploymentDioramaCanvasProps {
   difficulty: DifficultyId;
   slimeId: SlimeId;
   partyMembers?: LobbyMemberInfo[];
+  lowSpec?: boolean;
   width?: number;
   height?: number;
 }
@@ -30,12 +31,15 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
   difficulty,
   slimeId,
   partyMembers,
+  lowSpec = false,
   width = 320,
   height = 208,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const partyMembersRef = useRef<LobbyMemberInfo[] | undefined>(partyMembers);
   partyMembersRef.current = partyMembers;
+  const lowSpecRef = useRef<boolean>(lowSpec);
+  lowSpecRef.current = lowSpec;
 
   const showParty = Boolean(partyMembers && partyMembers.length > 0);
   const partySlots = showParty && partyMembers ? partyMembers.slice(0, 4) : [];
@@ -67,7 +71,8 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
 
     const seedParticles = () => {
       particles.length = 0;
-      const count = stageId === 6 ? 28 : stageId === 8 ? 30 : 20;
+      const baseCount = stageId === 6 ? 28 : stageId === 8 ? 30 : 20;
+      const count = lowSpecRef.current ? Math.max(2, Math.round(baseCount * 0.2)) : baseCount;
       for (let i = 0; i < count; i++) {
         if (stageId === 1) {
           // Drifting petals / dandelion seeds
@@ -562,7 +567,7 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [stageId, difficulty, slimeId]);
+  }, [stageId, difficulty, slimeId, lowSpec]);
 
   const badgeXs = showParty ? slotPositions(partySlots.length) : [];
   const badgeBottomPct =

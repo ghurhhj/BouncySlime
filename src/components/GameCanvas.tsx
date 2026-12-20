@@ -90,7 +90,7 @@ interface GameCanvasProps {
   onToggleMute: () => void;
   onUpdateSettings: (next: GameSettings) => void;
   onFinishRun: (nextSave: SaveData, result: GameResult) => void;
-  onExitToLobby: () => void;
+  onExitToLobby: (notice?: string) => void;
   onUnlockAllShopSkills?: () => void;
 }
 
@@ -144,6 +144,7 @@ interface HudSnapshot {
   mechaOverheated: number;
   isGhost: boolean;
   reviveProgress: number;
+  revivesRemaining: number;
   allyCount: number;
   speedBoostActive: boolean;
   spawnPhaseLabel: string;
@@ -190,6 +191,7 @@ const WORLD_HALF = 2250; // 4500 x 4500 playable arena
 const WORLD_CLAMP = WORLD_HALF - 38;
 const LEVEL_UP_TIME_LIMIT = 15.0;
 const REPULSION_BARRIER_RADIUS = 150;
+const MAX_REVIVE_CHARGES = 2;
 
 const formatTime = (sec: number): string => {
   const s = Math.max(0, Math.floor(sec));
@@ -319,8 +321,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [roomCodeCopied, setRoomCodeCopied] = useState(false);
   const [levelUpTimer, setLevelUpTimer] = useState<number>(LEVEL_UP_TIME_LIMIT);
-  const screenShakeEnabledRef = useRef(save.settings.screenShake);
+  const screenShakeEnabledRef = useRef(save.settings.lowSpecMode ? false : save.settings.screenShake);
   const showDamageNumbersRef = useRef(save.settings.showDamageNumbers);
+  const lowSpecModeRef = useRef(save.settings.lowSpecMode);
+  const pendingCollectedDropIdsRef = useRef<Map<number, number>>(new Map());
+  const reviveAccumRef = useRef<Map<string, number>>(new Map());
   const pauseOpenRef = useRef(false);
   const modalBlockingPauseRef = useRef(false);
   const levelUpOptionsRef = useRef<LevelUpOption[] | null>(null);
@@ -329,8 +334,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const isSoloMode = mode === 'solo';
 
   useEffect(() => {
-    screenShakeEnabledRef.current = save.settings.screenShake;
-  }, [save.settings.screenShake]);
+    lowSpecModeRef.current = save.settings.lowSpecMode;
+    screenShakeEnabledRef.current = save.settings.lowSpecMode ? false : save.settings.screenShake;
+    if (save.settings.lowSpecMode && worldRef.current) {
+      worldRef.current.slimeTrail = [];
+      if (worldRef.current.particles.length > 30) {
+        worldRef.current.particles.length = 30;
+      }
+    }
+  }, [save.settings.lowSpecMode, save.settings.screenShake]);
 
   useEffect(() => {
     showDamageNumbersRef.current = save.settings.showDamageNumbers;
@@ -370,6 +382,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     mechaOverheated: 0,
     isGhost: false,
     reviveProgress: 0,
+    revivesRemaining: MAX_REVIVE_CHARGES,
     allyCount: 0,
     speedBoostActive: false,
     spawnPhaseLabel: '1단계 · 초입',
@@ -423,6 +436,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     chests: TreasureChestEntity[];
     chestsOpened: number;
     magnets: MapMagnetEntity[];
+    revivesRemaining: number;
     slimeTrail: Array<{ x: number; y: number; life: number; maxLife: number; radius: number }>;
     screenShake: number;
     snapshotTimer: number;
@@ -519,8 +533,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     (x: number, y: number, color: string, count: number, speed = 130, size = 4) => {
       const w = worldRef.current;
       if (!w) return;
-      for (let i = 0; i < count; i++) {
-        if (w.particles.length > 320) break;
+      const cap = lowSpecModeRef.current ? 30 : 320;
+      const emitCount = lowSpecModeRef.current ? Math.max(1, Math.min(3, Math.ceil(count * 0.25))) : count;
+      for (let i = 0; i < emitCount; i++) {
+        if (w.particles.length >= cap) break;
         const a = Math.random() * Math.PI * 2;
         const spd = (0.35 + Math.random() * 0.75) * speed;
         w.particles.push({
@@ -1715,10 +1731,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       addFloatingText(p.x, p.y - 26, `-${finalAmount}`, '#ef4444', 1.1);
 
       if (p.hp <= 0) {
-        if (mode !== 'solo' && Array.from(w.remotePlayers.values()).some((rp) => !rp.isGhost)) {
+        if (mode !== 'solo' && Array.from(w.remotePlayers.values()).some((rp) => !rp.isGhost && rp.hp > 0)) {
           p.isGhost = true;
           p.reviveProgress = 0;
-          addFloatingText(p.x, p.y - 34, '유령화! 동료가 가까이 오면 부활', '#e2e8f0', 1.1);
+          addFloatingText(
+            p.x,
+            p.y - 34,
+            w.revivesRemaining > 0
+              ? `유령화! 동료가 가까이 오면 부활 (${w.revivesRemaining}/${MAX_REVIVE_CHARGES})`
+              : '부활 기회 소진 · 관전 모드',
+            '#e2e8f0',
+            1.1
+          );
         } else {
           finishStage(false);
         }
@@ -1798,6 +1822,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       chests: initialChests,
       chestsOpened: 0,
       magnets: initialMagnets,
+      revivesRemaining: MAX_REVIVE_CHARGES,
       slimeTrail: [],
       screenShake: 0,
       snapshotTimer: 0,
@@ -1909,7 +1934,37 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (msg.mark) target.marked = true;
           if (target.hp <= 0) {
             w.enemies = w.enemies.filter((e) => e.id !== target.id);
-            w.pickups.push({ id: nextIdRef.current++, kind: 'xp', x: target.x, y: target.y, value: target.xp, life: 25, bobPhase: 0 });
+            w.pickups.push({
+              id: nextIdRef.current++,
+              kind: 'xp',
+              x: target.x + (Math.random() - 0.5) * 14,
+              y: target.y + (Math.random() - 0.5) * 14,
+              value: target.xp,
+              life: 25,
+              bobPhase: Math.random() * 6,
+            });
+            if (w.time < 360 && (target.isBoss || Math.random() < 0.55) && target.gold > 0) {
+              w.pickups.push({
+                id: nextIdRef.current++,
+                kind: target.isBoss ? 'bigGold' : 'gold',
+                x: target.x + (Math.random() - 0.5) * 18,
+                y: target.y + (Math.random() - 0.5) * 18,
+                value: target.gold,
+                life: 25,
+                bobPhase: Math.random() * 6,
+              });
+            }
+            if ((difficulty === 'EASY' || difficulty === 'NORMAL') && Math.random() < 0.045) {
+              w.pickups.push({
+                id: nextIdRef.current++,
+                kind: 'heal',
+                x: target.x,
+                y: target.y,
+                value: 20,
+                life: 25,
+                bobPhase: 0,
+              });
+            }
             if (target.isBoss) finishStage(true);
           }
         }
@@ -1949,10 +2004,54 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         w.chestBanner = `⚠️ ${msg.nickname}님이 보물상자를 열어 난이도가 5% 상승했습니다! (누적 +${pct}%)`;
         w.chestBannerTimer = 4.2;
         soundEngine.playLevelUp();
+      } else if (msg.type === 'collect_drop' && mode === 'host') {
+        const idx = w.pickups.findIndex((pk) => pk.id === msg.dropId);
+        if (idx !== -1) {
+          const pk = w.pickups[idx];
+          w.pickups.splice(idx, 1);
+          coopPeer.send({
+            type: 'drop_claimed',
+            dropId: pk.id,
+            collectorId: msg.collectorId,
+            kind: pk.kind,
+            value: pk.value,
+          });
+        }
+      } else if (msg.type === 'drop_claimed' && mode === 'guest') {
+        w.pickups = w.pickups.filter((pk) => pk.id !== msg.dropId);
+        if (msg.collectorId === w.player.id) {
+          const p = w.player;
+          const mods = getPlayerMods(p);
+          if (msg.kind === 'xp') {
+            p.xp += Math.round(msg.value * mods.xpMult);
+            soundEngine.playXp();
+            if (p.xp >= p.xpToNext && !levelUpModalOpenRef.current) {
+              p.xp -= p.xpToNext;
+              p.level += 1;
+              p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
+              openLevelUpModal(p);
+            }
+          } else if (msg.kind === 'gold' || msg.kind === 'bigGold') {
+            if (w.time < 360) {
+              const gained = Math.round(msg.value * mods.goldMult);
+              p.runGold += gained;
+              soundEngine.playCoin();
+              addFloatingText(p.x, p.y - 22, `+${gained}G`, '#fbbf24', 0.9);
+              if (p.slimeId === 'goblin') checkEvolution(p);
+            }
+          } else if (msg.kind === 'heal') {
+            p.hp = Math.min(p.maxHp, p.hp + msg.value);
+            addFloatingText(p.x, p.y - 22, `+${msg.value} HP`, '#4ade80', 1.0);
+            soundEngine.playCoin();
+          }
+        }
       } else if (msg.type === 'world_snap' && mode === 'guest') {
         w.time = msg.time;
         w.bossSummoned = msg.bossSummoned;
         w.wraithSwarm = msg.wraithSwarm;
+        if (msg.revivesRemaining !== undefined) {
+          w.revivesRemaining = msg.revivesRemaining;
+        }
         if (msg.altarX !== undefined && msg.altarY !== undefined) {
           w.altar.x = msg.altarX;
           w.altar.y = msg.altarY;
@@ -1961,6 +2060,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (msg.chests) w.chests = msg.chests;
         if (msg.chestsOpened !== undefined) w.chestsOpened = msg.chestsOpened;
         if (msg.magnets) w.magnets = msg.magnets;
+        if (msg.drops) {
+          const nowTs = Date.now();
+          pendingCollectedDropIdsRef.current.forEach((ts, id) => {
+            if (nowTs - ts > 1800) pendingCollectedDropIdsRef.current.delete(id);
+          });
+          const localById = new Map(w.pickups.map((pk) => [pk.id, pk]));
+          w.pickups = msg.drops
+            .filter((d) => !pendingCollectedDropIdsRef.current.has(d.id))
+            .map((d) => {
+              const existing = localById.get(d.id);
+              return {
+                id: d.id,
+                kind: d.k,
+                x: d.x,
+                y: d.y,
+                value: d.v,
+                life: 25,
+                bobPhase: existing?.bobPhase ?? (d.id % 6),
+                isMagnetized: d.m === 1 || Boolean(existing?.isMagnetized),
+              };
+            });
+        }
         if (msg.players && Array.isArray(msg.players)) {
           const nextMap = new Map<string, RemotePlayerState>();
           for (const pl of msg.players) {
@@ -2003,17 +2124,67 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           bossPatternTimer: 99,
           bossPhase: 0,
         }));
-      } else if (msg.type === 'revive_tick') {
-        if (w.player.isGhost && msg.targetId === w.player.id) {
-          w.player.reviveProgress += msg.dt;
-          if (w.player.reviveProgress >= 2.0) {
+      } else if (msg.type === 'revive_tick' && mode === 'host') {
+        if (w.revivesRemaining <= 0) return;
+        const targetId = msg.targetId;
+        const isHostTarget = targetId === w.player.id;
+        const rpTarget = !isHostTarget ? w.remotePlayers.get(targetId) : undefined;
+        const targetDowned = isHostTarget
+          ? w.player.isGhost
+          : Boolean(rpTarget && (rpTarget.isGhost || rpTarget.hp <= 0));
+        if (!targetDowned) return;
+        const nextProg = (reviveAccumRef.current.get(targetId) ?? 0) + msg.dt;
+        reviveAccumRef.current.set(targetId, nextProg);
+        if (isHostTarget) w.player.reviveProgress = nextProg;
+        if (rpTarget) rpTarget.reviveProgress = nextProg;
+        if (nextProg >= 2.0) {
+          reviveAccumRef.current.delete(targetId);
+          w.revivesRemaining = Math.max(0, w.revivesRemaining - 1);
+          const revNick = msg.reviverNickname || '동료';
+          if (isHostTarget) {
             w.player.isGhost = false;
             w.player.reviveProgress = 0;
-            w.player.hp = Math.round(w.player.maxHp * 0.6);
+            w.player.hp = Math.round(w.player.maxHp * 0.5);
+            w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
             activateRepulsionBarrier();
-            addFloatingText(w.player.x, w.player.y - 30, '부활 완료!', '#4ade80', 1.25);
+            w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
+          } else if (rpTarget) {
+            rpTarget.isGhost = false;
+            rpTarget.reviveProgress = 0;
+            rpTarget.hp = Math.round(rpTarget.maxHp * 0.5);
           }
+          const banner = `💖 ${revNick}님이 동료를 부활시켰습니다! (남은 부활: ${w.revivesRemaining}/${MAX_REVIVE_CHARGES})`;
+          w.chestBanner = banner;
+          w.chestBannerTimer = 4.2;
+          soundEngine.playEvolution();
+          addFloatingText(w.player.x, w.player.y - 34, isHostTarget ? '부활 완료!' : banner, '#4ade80', 1.15);
+          coopPeer.send({
+            type: 'revive_complete',
+            targetId,
+            reviverNickname: revNick,
+            revivesRemaining: w.revivesRemaining,
+          });
         }
+      } else if (msg.type === 'revive_complete' && mode === 'guest') {
+        w.revivesRemaining = msg.revivesRemaining;
+        reviveAccumRef.current.delete(msg.targetId);
+        const banner = `💖 ${msg.reviverNickname}님이 동료를 부활시켰습니다! (남은 부활: ${msg.revivesRemaining}/${MAX_REVIVE_CHARGES})`;
+        w.chestBanner = banner;
+        w.chestBannerTimer = 4.2;
+        soundEngine.playEvolution();
+        if (msg.targetId === w.player.id) {
+          w.player.isGhost = false;
+          w.player.reviveProgress = 0;
+          w.player.hp = Math.round(w.player.maxHp * 0.5);
+          w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
+          activateRepulsionBarrier();
+          w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
+          addFloatingText(w.player.x, w.player.y - 30, '부활 완료! (50% HP)', '#4ade80', 1.25);
+        }
+      } else if (msg.type === 'disband_room') {
+        soundEngine.playPlayerHurt();
+        coopPeer.disconnect();
+        onExitToLobby('방장이 파티를 해산하여 모두 로비로 이동했습니다.');
       } else if (msg.type === 'stage_end' && mode === 'guest') {
         finishStage(msg.victory);
       }
@@ -2733,27 +2904,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const landingIdx = Math.floor(w.time * 2.6 - 0.78);
           if (landingIdx !== w.lastHopLandingIdx) {
             w.lastHopLandingIdx = landingIdx;
-            w.slimeTrail.push({
-              x: p.x - ix * 4 + (Math.random() - 0.5) * 4,
-              y: p.y + 15,
-              life: 0.75,
-              maxLife: 0.75,
-              radius: 9 + Math.random() * 3,
-            });
-            if (w.slimeTrail.length > 44) w.slimeTrail.shift();
-
-            for (const side of [-1, 1]) {
-              w.particles.push({
-                x: p.x + side * 12,
-                y: p.y + 13,
-                vx: side * (46 + Math.random() * 28) - ix * 12,
-                vy: -56 - Math.random() * 26,
-                size: 4,
-                color: Math.random() < 0.55 ? slimeDef.bodyLight : slimeDef.bodyColor,
-                life: 0.3,
-                maxLife: 0.3,
-                gravity: 270,
+            if (!lowSpecModeRef.current) {
+              w.slimeTrail.push({
+                x: p.x - ix * 4 + (Math.random() - 0.5) * 4,
+                y: p.y + 15,
+                life: 0.75,
+                maxLife: 0.75,
+                radius: 9 + Math.random() * 3,
               });
+              if (w.slimeTrail.length > 44) w.slimeTrail.shift();
+
+              for (const side of [-1, 1]) {
+                if (w.particles.length >= 320) break;
+                w.particles.push({
+                  x: p.x + side * 12,
+                  y: p.y + 13,
+                  vx: side * (46 + Math.random() * 28) - ix * 12,
+                  vy: -56 - Math.random() * 26,
+                  size: 4,
+                  color: Math.random() < 0.55 ? slimeDef.bodyLight : slimeDef.bodyColor,
+                  life: 0.3,
+                  maxLife: 0.3,
+                  gravity: 270,
+                });
+              }
             }
             soundEngine.playSlimeHop();
           }
@@ -2951,12 +3125,47 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        if (mode !== 'solo' && !p.isGhost) {
-          w.remotePlayers.forEach((rp) => {
-            if (rp.isGhost && Math.hypot(rp.x - p.x, rp.y - p.y) <= 70) {
-              coopPeer.send({ type: 'revive_tick', targetId: rp.id, dt });
+        if (mode !== 'solo') {
+          const myMember = coopPeer.getMemberById(p.id);
+          const myNick = myMember?.nickname ?? coopPeer.getStatus().myNickname ?? (mode === 'host' ? '방장' : '동료');
+          if (!p.isGhost && p.hp > 0 && w.revivesRemaining > 0) {
+            w.remotePlayers.forEach((rp) => {
+              if ((rp.isGhost || rp.hp <= 0) && Math.hypot(rp.x - p.x, rp.y - p.y) <= 70) {
+                if (mode === 'host') {
+                  const nextProg = (reviveAccumRef.current.get(rp.id) ?? 0) + dt;
+                  reviveAccumRef.current.set(rp.id, nextProg);
+                  rp.reviveProgress = nextProg;
+                  if (nextProg >= 2.0) {
+                    reviveAccumRef.current.delete(rp.id);
+                    w.revivesRemaining = Math.max(0, w.revivesRemaining - 1);
+                    rp.isGhost = false;
+                    rp.reviveProgress = 0;
+                    rp.hp = Math.round(rp.maxHp * 0.5);
+                    const banner = `💖 ${myNick}님이 동료를 부활시켰습니다! (남은 부활: ${w.revivesRemaining}/${MAX_REVIVE_CHARGES})`;
+                    w.chestBanner = banner;
+                    w.chestBannerTimer = 4.2;
+                    soundEngine.playEvolution();
+                    addFloatingText(rp.x, rp.y - 30, '부활 완료!', '#4ade80', 1.2);
+                    coopPeer.send({
+                      type: 'revive_complete',
+                      targetId: rp.id,
+                      reviverNickname: myNick,
+                      revivesRemaining: w.revivesRemaining,
+                    });
+                  }
+                } else {
+                  coopPeer.send({ type: 'revive_tick', targetId: rp.id, dt, reviverNickname: myNick });
+                }
+              }
+            });
+          }
+          // Host checks if ALL players are downed simultaneously -> Game Over
+          if (mode === 'host' && (p.isGhost || p.hp <= 0) && w.remotePlayers.size > 0) {
+            const anyAlive = Array.from(w.remotePlayers.values()).some((rp) => !rp.isGhost && rp.hp > 0);
+            if (!anyAlive && !gameOverRef.current) {
+              finishStage(false);
             }
-          });
+          }
         }
 
         // 4-Phase Enemy Spawn Curve
@@ -3644,6 +3853,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // Build list of ALL living players (strictly excludes dead/ghost spectators!)
+        const livingPlayers: Array<{ x: number; y: number; isLocal: boolean }> = [];
+        if (!p.isGhost && p.hp > 0) {
+          livingPlayers.push({ x: p.x, y: p.y, isLocal: true });
+        }
+        if (mode !== 'solo') {
+          w.remotePlayers.forEach((rp) => {
+            if (!rp.isGhost && rp.hp > 0) {
+              livingPlayers.push({ x: rp.x, y: rp.y, isLocal: false });
+            }
+          });
+        }
+
         // Enemies + Boss 0.5s Red Weapon-Raise Telegraph!
         for (let i = w.enemies.length - 1; i >= 0; i--) {
           const e = w.enemies[i];
@@ -3674,9 +3896,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
           e.animPhase += dt;
 
-          if (mode !== 'guest' && e.stunTimer <= 0) {
-            const dx = p.x - e.x;
-            const dy = p.y - e.y;
+          // Default target fallback (unused when livingPlayers is empty)
+          let target = livingPlayers[0];
+          if (mode !== 'guest' && e.stunTimer <= 0 && livingPlayers.length > 0) {
+            let bestDistSq = (target.x - e.x) ** 2 + (target.y - e.y) ** 2;
+            for (let li = 1; li < livingPlayers.length; li++) {
+              const cand = livingPlayers[li];
+              const dSq = (cand.x - e.x) ** 2 + (cand.y - e.y) ** 2;
+              if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                target = cand;
+              }
+            }
+            const dx = target.x - e.x;
+            const dy = target.y - e.y;
             const d = Math.hypot(dx, dy) || 1;
             const isRooted = Boolean(e.rootTimer && e.rootTimer > 0);
             const slowMult = e.slowTimer > 0 ? 0.65 : 1;
@@ -3711,7 +3944,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   slow: 0,
                   color: '#fb923c',
                 });
-                if (d <= 65) hurtPlayer(Math.round(e.damage * 1.1), e);
+                if (!p.isGhost && p.hp > 0 && Math.hypot(p.x - e.x, p.y - e.y) <= 65) {
+                  hurtPlayer(Math.round(e.damage * 1.1), e);
+                }
               } else if (e.type === 'magmaElemental' && e.specialTimer <= 0) {
                 e.specialTimer = 0.9;
                 enemyZonesRef.current.push({
@@ -3749,7 +3984,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   slow: 0,
                   color: '#c084fc',
                 });
-                if (Math.hypot(p.x - e.x, p.y - e.y) <= 70) hurtPlayer(Math.round(e.damage * 1.15), e);
+                if (!p.isGhost && p.hp > 0 && Math.hypot(p.x - e.x, p.y - e.y) <= 70) {
+                  hurtPlayer(Math.round(e.damage * 1.15), e);
+                }
               }
             }
 
@@ -3838,8 +4075,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'slamCircle',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(ca) * cd)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(ca) * cd)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(ca) * cd)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(ca) * cd)),
                           angle: 0,
                           radius: 85,
                           width: 0,
@@ -3903,8 +4140,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'pillarDrop',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(pa) * pr)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(pa) * pr)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(pa) * pr)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(pa) * pr)),
                           angle: 0,
                           radius: 56,
                           width: 0,
@@ -3988,8 +4225,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'lavaPillar',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(pa) * pr)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(pa) * pr)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(pa) * pr)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(pa) * pr)),
                           angle: 0,
                           radius: 65,
                           width: 0,
@@ -4034,8 +4271,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'boneHand',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(ang) * dist)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(ang) * dist)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(ang) * dist)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(ang) * dist)),
                           angle: 0,
                           radius: 52,
                           width: 0,
@@ -4118,8 +4355,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'riftSlash',
-                          x: p.x,
-                          y: p.y,
+                          x: target.x,
+                          y: target.y,
                           angle: ang,
                           radius: 210,
                           width: 32,
@@ -4206,8 +4443,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'lightSpear',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(ang) * dist)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(ang) * dist)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(ang) * dist)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(ang) * dist)),
                           angle: 0,
                           radius: 48,
                           width: 0,
@@ -4253,8 +4490,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   bossHazardsRef.current.push({
                     id: nextIdRef.current++,
                     kind: 'iceSpike',
-                    x: p.x,
-                    y: p.y,
+                    x: target.x,
+                    y: target.y,
                     angle: 0,
                     radius: 60,
                     width: 0,
@@ -4365,7 +4602,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
 
-          if (Math.hypot(e.x - p.x, e.y - p.y) <= e.radius + 14) hurtPlayer(e.damage, e);
+          if (!p.isGhost && p.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= e.radius + 14) {
+            hurtPlayer(e.damage, e);
+          }
         }
 
         // Update 0.6s Boss Red Ground Warning Zones & Execute Impacts
@@ -5141,10 +5380,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Pickups
+        // Pickups (Shared Arena World in Co-op via Host-authoritative collect_drop / drop_claimed!)
         for (let i = w.pickups.length - 1; i >= 0; i--) {
           const pk = w.pickups[i];
-          if (!pk.isMagnetized) {
+          if (!pk.isMagnetized && mode !== 'guest') {
             pk.life -= dt;
           }
           pk.bobPhase += dt;
@@ -5164,6 +5403,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             pk.y += (dy / d) * 360 * dt;
           }
           if (d <= (pk.isMagnetized ? 28 : 22) && !p.isGhost) {
+            if (mode === 'guest') {
+              if (!pendingCollectedDropIdsRef.current.has(pk.id)) {
+                pendingCollectedDropIdsRef.current.set(pk.id, Date.now());
+                coopPeer.send({ type: 'collect_drop', dropId: pk.id, collectorId: p.id });
+              }
+              w.pickups.splice(i, 1);
+              continue;
+            }
             if (pk.kind === 'xp') {
               p.xp += Math.round(pk.value * mods.xpMult);
               soundEngine.playXp();
@@ -5185,6 +5432,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               p.hp = Math.min(p.maxHp, p.hp + pk.value);
               addFloatingText(p.x, p.y - 22, `+${pk.value} HP`, '#4ade80', 1.0);
               soundEngine.playCoin();
+            }
+            if (mode === 'host') {
+              coopPeer.send({
+                type: 'drop_claimed',
+                dropId: pk.id,
+                collectorId: p.id,
+                kind: pk.kind,
+                value: pk.value,
+              });
             }
             w.pickups.splice(i, 1);
           }
@@ -5242,12 +5498,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 time: w.time,
                 bossSummoned: w.bossSummoned,
                 wraithSwarm: w.wraithSwarm,
+                revivesRemaining: w.revivesRemaining,
                 altarX: w.altar.x,
                 altarY: w.altar.y,
                 altarCharge: w.altar.charge,
                 chests: w.chests,
                 chestsOpened: w.chestsOpened,
                 magnets: w.magnets,
+                drops: w.pickups.slice(0, 140).map((pk) => ({
+                  id: pk.id,
+                  k: pk.kind,
+                  x: Math.round(pk.x),
+                  y: Math.round(pk.y),
+                  v: pk.value,
+                  m: pk.isMagnetized ? 1 : 0,
+                })),
                 enemies: w.enemies.slice(0, 75).map((e) => ({
                   id: e.id,
                   t: e.type,
@@ -5288,16 +5553,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Lush 16-bit layered forest / stone arena perimeter (viewport-culled for 4500x4500)
       drawWorldBorder(ctx, WORLD_HALF, stageId, camX, camY, cw, ch);
 
-      // Fading pixel slime trail anchored flush to the ground
-      for (const tr of w.slimeTrail) {
-        const a = Math.max(0, tr.life / tr.maxLife) * 0.34;
-        ctx.save();
-        ctx.globalAlpha = a;
-        ctx.fillStyle = slimeDef.bodyLight;
-        ctx.beginPath();
-        ctx.ellipse(Math.round(tr.x), Math.round(tr.y), tr.radius * 1.15, tr.radius * 0.52, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+      // Fading pixel slime trail anchored flush to the ground (skipped in Low-Spec Mode)
+      if (!lowSpecModeRef.current) {
+        for (const tr of w.slimeTrail) {
+          const a = Math.max(0, tr.life / tr.maxLife) * 0.34;
+          ctx.save();
+          ctx.globalAlpha = a;
+          ctx.fillStyle = slimeDef.bodyLight;
+          ctx.beginPath();
+          ctx.ellipse(Math.round(tr.x), Math.round(tr.y), tr.radius * 1.15, tr.radius * 0.52, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
       }
 
       // Ancient Boss Summon Altar landmark
@@ -5792,7 +6059,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           bossTelegraphsRef.current.get(e.id) ?? 0,
           Boolean(e.shieldTimer && e.shieldTimer > 0)
         );
-        if (e.type === 'torchbearer') {
+        if (e.type === 'torchbearer' && !lowSpecModeRef.current) {
           // Purely visual warm orange flickering torch glow & rising embers
           const tx = e.x + 12;
           const ty = e.y - 11;
@@ -6469,14 +6736,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           continue;
         }
 
-        // Fallback crisp circular orb (ricochetOrb, missile, goldCoin, enemyBolt, bossOrb — NO plain squares!)
-        ctx.save();
-        ctx.globalAlpha = pr.fromEnemy ? 0.24 : 0.28;
-        ctx.fillStyle = pr.color;
-        ctx.beginPath();
-        ctx.arc(pr.x, pr.y, r * 2.0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        // Fallback crisp circular orb (skip outer glow halo in Low-Spec Mode)
+        if (!lowSpecModeRef.current) {
+          ctx.save();
+          ctx.globalAlpha = pr.fromEnemy ? 0.24 : 0.28;
+          ctx.fillStyle = pr.color;
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, r * 2.0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
         ctx.fillStyle = '#14161f';
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, r + 2, 0, Math.PI * 2);
@@ -6495,9 +6764,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // Floating ambient 4-point gold/cyan/violet star sparkles around the arena view
+      // Floating ambient 4-point sparkles (reduced 80% in Low-Spec Mode: 14 -> 3)
       const sparkleColors = ['#fbbf24', '#38bdf8', '#c084fc'];
-      for (let i = 0; i < 14; i++) {
+      const sparkleCount = lowSpecModeRef.current ? 3 : 14;
+      for (let i = 0; i < sparkleCount; i++) {
         const seedX = ((i * 197.3) % 900) - 450;
         const seedY = ((i * 131.7) % 520) - 260;
         const driftX = Math.sin(w.time * 0.65 + i * 1.4) * 18;
@@ -6577,6 +6847,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           mechaOverheated: p.mechaOverheated,
           isGhost: p.isGhost,
           reviveProgress: p.reviveProgress,
+          revivesRemaining: w.revivesRemaining,
           allyCount: w.allies.length,
           speedBoostActive: p.speedBoostTimer > 0,
           spawnPhaseLabel: getSpawnPhaseLabel(w.time),
@@ -7049,7 +7320,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             </p>
 
             <button
-              onClick={onExitToLobby}
+              onClick={() => onExitToLobby()}
               className="pixel-btn w-full py-3 bg-[#1e243d] text-[#fbbf24] text-base cursor-pointer"
             >
               로비로 돌아가기
@@ -7093,6 +7364,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               <span>👥 파티원 현황</span>
               <span className="text-[#94a3b8] tabular-nums">{hud.teammates.length}명</span>
             </div>
+            <div
+              className={`px-2 py-1 border-2 border-[#11131a] text-[10px] text-center tabular-nums pixel-text-outline-sm ${
+                hud.revivesRemaining > 0
+                  ? 'bg-[#14532d]/85 text-[#bbf7d0]'
+                  : 'bg-[#450a0a]/90 text-[#fca5a5]'
+              }`}
+            >
+              💖 남은 부활: {hud.revivesRemaining}/{MAX_REVIVE_CHARGES}
+            </div>
             {hud.teammates.map((tm) => {
               const tmHpPct = tm.maxHp > 0 ? Math.max(0, Math.min(100, (tm.hp / tm.maxHp) * 100)) : 0;
               const downed = tm.isGhost || tm.hp <= 0;
@@ -7117,7 +7397,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     </div>
                     {downed ? (
                       <div className="text-[10px] text-[#fca5a5] animate-pulse text-center bg-[#7f1d1d] border border-[#ef4444] py-0.5 leading-none">
-                        👻 부활 필요!
+                        {hud.revivesRemaining > 0
+                          ? `👻 부활 필요! (${tm.reviveProgress.toFixed(1)}/2.0s)`
+                          : '👻 관전 중 (부활 소진)'}
                       </div>
                     ) : (
                       <div className="w-full h-3 bg-[#11131a] border border-[#334155] relative">
@@ -7220,10 +7502,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 coopPeer.disconnect();
                 onExitToLobby();
               }}
-              className="pixel-btn w-full py-2 bg-[#7f1d1d] text-[#fefce8] text-xs cursor-pointer"
+              className="pixel-btn w-full py-2 bg-[#334155] text-[#fefce8] text-xs cursor-pointer"
             >
-              🚪 방 나가기
+              🚪 나만 나가기
             </button>
+            {mode === 'host' && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playPlayerHurt();
+                  coopPeer.disbandAndDisconnect('방장', () => {
+                    onExitToLobby('방장이 파티를 해산하여 모두 로비로 이동했습니다.');
+                  });
+                }}
+                className="pixel-btn w-full py-2 bg-[#b91c1c] text-[#fefce8] text-xs cursor-pointer"
+              >
+                💥 함께 나가기
+              </button>
+            )}
             <button
               type="button"
               onClick={handleTogglePause}
