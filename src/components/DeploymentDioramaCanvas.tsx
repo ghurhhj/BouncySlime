@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { STAGE_MAP } from '../data/stages';
-import { DifficultyId, EnemyArchetype, SlimeId, StageId } from '../types/game';
+import { DifficultyId, EnemyArchetype, LobbyMemberInfo, SlimeId, StageId } from '../types/game';
 import { drawPixelEnemy, drawPixelSlime, drawPixelSparkle } from '../utils/pixelArt';
 
 interface DeploymentDioramaCanvasProps {
   stageId: StageId;
   difficulty: DifficultyId;
   slimeId: SlimeId;
+  partyMembers?: LobbyMemberInfo[];
   width?: number;
   height?: number;
 }
@@ -28,10 +29,19 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
   stageId,
   difficulty,
   slimeId,
+  partyMembers,
   width = 320,
   height = 208,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const showParty = Boolean(partyMembers && partyMembers.length > 1);
+  const partySlots = showParty && partyMembers ? partyMembers.slice(0, 4) : [];
+  const slotPositions = (count: number): number[] => {
+    if (count === 1) return [LOGICAL_W / 2];
+    if (count === 2) return [50, 110];
+    if (count === 3) return [34, 80, 126];
+    return [24, 61, 99, 136];
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -483,20 +493,41 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
         }
       }
 
-      // ── 4. FOREGROUND SELECTED SLIME (calm gentle idle breathing) ──
-      // Soft ground contact shadow
-      ctx.fillStyle = 'rgba(10, 12, 20, 0.45)';
-      ctx.fillRect(LOGICAL_W / 2 - 14, 83, 28, 5);
-      drawPixelSlime(ctx, {
-        x: LOGICAL_W / 2,
-        y: 74,
-        slimeId,
-        evoStage: 1,
-        scale: 1.55,
-        time: t,
-        facingX: 1,
-        isMoving: false,
-      });
+      // ── 4. FOREGROUND SELECTED SLIME(S) (calm gentle idle breathing) ──
+      if (showParty && partySlots.length > 0) {
+        const xs = slotPositions(partySlots.length);
+        const slimeScale = partySlots.length >= 4 ? 1.05 : partySlots.length === 3 ? 1.2 : 1.32;
+        const shadowW = partySlots.length >= 4 ? 19 : partySlots.length === 3 ? 22 : 24;
+        partySlots.forEach((member, idx) => {
+          const sx = xs[idx];
+          ctx.fillStyle = 'rgba(10, 12, 20, 0.45)';
+          ctx.fillRect(Math.round(sx - shadowW / 2), 84, shadowW, 4);
+          drawPixelSlime(ctx, {
+            x: sx,
+            y: 76,
+            slimeId: member.slimeId,
+            evoStage: 1,
+            scale: slimeScale,
+            time: t + idx * 0.45,
+            facingX: idx < partySlots.length / 2 ? 1 : -1,
+            isMoving: false,
+          });
+        });
+      } else {
+        // Soft ground contact shadow
+        ctx.fillStyle = 'rgba(10, 12, 20, 0.45)';
+        ctx.fillRect(LOGICAL_W / 2 - 14, 83, 28, 5);
+        drawPixelSlime(ctx, {
+          x: LOGICAL_W / 2,
+          y: 74,
+          slimeId,
+          evoStage: 1,
+          scale: 1.55,
+          time: t,
+          facingX: 1,
+          isMoving: false,
+        });
+      }
 
       // ── 5. DIFFICULTY SPARKS / VIGNETTE ──
       if (difficulty === 'HARD') {
@@ -525,15 +556,48 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [stageId, difficulty, slimeId]);
+  }, [stageId, difficulty, slimeId, partyMembers]);
+
+  const badgeXs = showParty ? slotPositions(partySlots.length) : [];
 
   return (
-    <canvas
-      ref={canvasRef}
-      width={LOGICAL_W}
-      height={LOGICAL_H}
-      className="pixel-canvas block w-full h-auto bg-[#0b0d17]"
-      style={{ width: '100%', maxWidth: width, aspectRatio: `${width} / ${height}` }}
-    />
+    <div className="relative w-full" style={{ maxWidth: width }}>
+      <canvas
+        ref={canvasRef}
+        width={LOGICAL_W}
+        height={LOGICAL_H}
+        className="pixel-canvas block w-full h-auto bg-[#0b0d17]"
+        style={{ width: '100%', aspectRatio: `${width} / ${height}` }}
+      />
+      {showParty &&
+        partySlots.map((member, idx) => (
+          <div
+            key={member.peerId}
+            className="pointer-events-none absolute flex flex-col items-center gap-0.5 -translate-x-1/2"
+            style={{
+              left: `${(badgeXs[idx] / LOGICAL_W) * 100}%`,
+              top: '27%',
+            }}
+          >
+            <span
+              className={`px-1 py-0.5 border border-[#11131a] text-[8px] leading-none whitespace-nowrap ${
+                member.isHost
+                  ? 'bg-[#facc15] text-[#11131a]'
+                  : member.isReady
+                    ? 'bg-[#16a34a] text-[#fefce8]'
+                    : 'bg-[#334155] text-[#cbd5e1]'
+              }`}
+            >
+              {member.isHost ? '👑 방장' : member.isReady ? '✔ 준비 완료' : '⏳ 대기 중'}
+            </span>
+            <span
+              className="px-1 py-0.5 bg-[#11131a]/85 border border-[#11131a] text-[9px] leading-none whitespace-nowrap"
+              style={{ color: member.color }}
+            >
+              {member.nickname}
+            </span>
+          </div>
+        ))}
+    </div>
   );
 };

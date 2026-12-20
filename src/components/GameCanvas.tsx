@@ -24,6 +24,7 @@ import {
   SlimeId,
   StageEnemySpec,
   StageId,
+  TeammateHudInfo,
   TreasureChestEntity,
 } from '../types/game';
 import { GAMBLER_DICE_LABELS, SLIME_MAP } from '../data/slimes';
@@ -153,12 +154,37 @@ interface HudSnapshot {
   playerY: number;
   remoteX: number | null;
   remoteY: number | null;
+  teammates: TeammateHudInfo[];
   altarX: number;
   altarY: number;
   chests: TreasureChestEntity[];
   magnets: MapMagnetEntity[];
   goldCutoff: boolean;
 }
+
+const TeammateMiniPortrait: React.FC<{ slimeId: SlimeId; evoStage: 1 | 2 | 3; isGhost: boolean }> = ({
+  slimeId,
+  evoStage,
+  isGhost,
+}) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (ref.current) {
+      drawSlimePreviewToCanvas(ref.current, slimeId, evoStage, 0);
+    }
+  }, [slimeId, evoStage]);
+  return (
+    <canvas
+      ref={ref}
+      width={36}
+      height={36}
+      className={`pixel-canvas block shrink-0 bg-[#0b0d17] border-2 border-[#11131a] ${
+        isGhost ? 'grayscale opacity-60' : ''
+      }`}
+      style={{ width: 36, height: 36 }}
+    />
+  );
+};
 
 const WORLD_HALF = 2250; // 4500 x 4500 playable arena
 const WORLD_CLAMP = WORLD_HALF - 38;
@@ -352,6 +378,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     playerY: 0,
     remoteX: null,
     remoteY: null,
+    teammates: [],
     altarX: 0,
     altarY: -1550,
     chests: [],
@@ -409,6 +436,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     activeTimers: Record<ActiveSkillId, number>;
     player: PlayerState;
     remotePlayer: RemotePlayerState | null;
+    remotePlayers: Map<string, RemotePlayerState>;
     enemies: EnemyEntity[];
     projectiles: ProjectileEntity[];
     hazards: HazardZone[];
@@ -1659,7 +1687,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       addFloatingText(p.x, p.y - 26, `-${finalAmount}`, '#ef4444', 1.1);
 
       if (p.hp <= 0) {
-        if (mode !== 'solo' && w.remotePlayer && !w.remotePlayer.isGhost) {
+        if (mode !== 'solo' && Array.from(w.remotePlayers.values()).some((rp) => !rp.isGhost)) {
           p.isGhost = true;
           p.reviveProgress = 0;
           addFloatingText(p.x, p.y - 34, '유령화! 동료가 가까이 오면 부활', '#e2e8f0', 1.1);
@@ -1775,7 +1803,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         splittingBoulder: 1.1,
       },
       player: {
-        id: mode === 'host' ? 'host' : mode === 'guest' ? 'guest' : 'solo',
+        id: coopPeer.getStatus().myPeerId || (mode === 'host' ? 'host' : mode === 'guest' ? 'guest' : 'solo'),
         slimeId,
         x: 0,
         y: 0,
@@ -1823,6 +1851,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         wobblePhase: 0,
       },
       remotePlayer: null,
+      remotePlayers: new Map(),
       enemies: [],
       projectiles: [],
       hazards: [],
@@ -1832,11 +1861,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       particles: [],
     };
 
-    const unsubCoop = coopPeer.onMessage((msg) => {
+    const unsubCoop = coopPeer.onMessage((msg, fromPeerId) => {
       const w = worldRef.current;
       if (!w) return;
       if (msg.type === 'guest_state' && mode === 'host') {
-        w.remotePlayer = msg.player;
+        const member = coopPeer.getMemberById(fromPeerId);
+        const enriched: RemotePlayerState = {
+          ...msg.player,
+          nickname: msg.player.nickname ?? member?.nickname ?? '동료',
+          color: msg.player.color ?? member?.color ?? '#38bdf8',
+        };
+        w.remotePlayers.set(enriched.id || fromPeerId, enriched);
+        w.remotePlayer = enriched;
       } else if (msg.type === 'guest_damage_enemy' && mode === 'host') {
         const target = w.enemies.find((e) => e.id === msg.enemyId);
         if (target && target.hp > 0) {
@@ -1897,7 +1933,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (msg.chests) w.chests = msg.chests;
         if (msg.chestsOpened !== undefined) w.chestsOpened = msg.chestsOpened;
         if (msg.magnets) w.magnets = msg.magnets;
-        w.remotePlayer = msg.hostPlayer;
+        if (msg.players && Array.isArray(msg.players)) {
+          const nextMap = new Map<string, RemotePlayerState>();
+          for (const pl of msg.players) {
+            if (pl.id !== w.player.id) {
+              nextMap.set(pl.id, pl);
+            }
+          }
+          w.remotePlayers = nextMap;
+          w.remotePlayer = msg.hostPlayer;
+        } else {
+          w.remotePlayers.set(msg.hostPlayer.id, msg.hostPlayer);
+          w.remotePlayer = msg.hostPlayer;
+        }
         w.enemies = msg.enemies.map((se) => ({
           id: se.id,
           type: se.t,
@@ -2843,10 +2891,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        if (mode !== 'solo' && w.remotePlayer && w.remotePlayer.isGhost && !p.isGhost) {
-          if (Math.hypot(w.remotePlayer.x - p.x, w.remotePlayer.y - p.y) <= 70) {
-            coopPeer.send({ type: 'revive_tick', targetId: w.remotePlayer.id, dt });
-          }
+        if (mode !== 'solo' && !p.isGhost) {
+          w.remotePlayers.forEach((rp) => {
+            if (rp.isGhost && Math.hypot(rp.x - p.x, rp.y - p.y) <= 70) {
+              coopPeer.send({ type: 'revive_tick', targetId: rp.id, dt });
+            }
+          });
         }
 
         // 4-Phase Enemy Spawn Curve
@@ -5092,9 +5142,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           w.snapshotTimer -= dt;
           if (w.snapshotTimer <= 0) {
             w.snapshotTimer = 0.066;
+            const statusSnap = coopPeer.getStatus();
+            const myMember = coopPeer.getMemberById(p.id);
             const localRemote: RemotePlayerState = {
               id: p.id,
               slimeId: p.slimeId,
+              nickname: myMember?.nickname ?? statusSnap.myNickname ?? (mode === 'host' ? '방장' : '동료'),
+              color: myMember?.color ?? (mode === 'host' ? '#facc15' : '#38bdf8'),
               x: Math.round(p.x),
               y: Math.round(p.y),
               facingX: p.facingX,
@@ -5112,6 +5166,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               mirrorWards: p.mirrorWards,
             };
             if (mode === 'host') {
+              const allPlayers: RemotePlayerState[] = [
+                localRemote,
+                ...Array.from(w.remotePlayers.values()),
+              ];
               coopPeer.send({
                 type: 'world_snap',
                 time: w.time,
@@ -5139,6 +5197,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 })),
                 projs: [],
                 hostPlayer: localRemote,
+                players: allPlayers,
               });
             } else coopPeer.send({ type: 'guest_state', player: localRemote });
           }
@@ -5723,30 +5782,43 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      if (w.remotePlayer) {
-        drawPixelSlime(ctx, {
-          x: w.remotePlayer.x,
-          y: w.remotePlayer.y,
-          slimeId: w.remotePlayer.slimeId,
-          evoStage: w.remotePlayer.evoStage,
-          scale: 2,
-          time: w.time,
-          facingX: w.remotePlayer.facingX,
-          isGhost: w.remotePlayer.isGhost,
-          diceValue: w.remotePlayer.diceValue,
-          rockArmor: w.remotePlayer.rockArmor,
-          mirrorWards: w.remotePlayer.mirrorWards,
-        });
-        if (w.remotePlayer.isGhost) {
+      if (w.remotePlayers.size > 0) {
+        w.remotePlayers.forEach((rp) => {
+          drawPixelSlime(ctx, {
+            x: rp.x,
+            y: rp.y,
+            slimeId: rp.slimeId,
+            evoStage: rp.evoStage,
+            scale: 2,
+            time: w.time,
+            facingX: rp.facingX,
+            isGhost: rp.isGhost,
+            diceValue: rp.diceValue,
+            rockArmor: rp.rockArmor,
+            mirrorWards: rp.mirrorWards,
+          });
+          // Crisp floating teammate nickname tag
           ctx.save();
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 3;
-          ctx.setLineDash([6, 6]);
-          ctx.beginPath();
-          ctx.arc(w.remotePlayer.x, w.remotePlayer.y, 70, 0, Math.PI * 2);
-          ctx.stroke();
+          ctx.font = 'bold 11px DungGeunMo, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          const tag = rp.nickname ?? '동료';
+          ctx.fillStyle = '#11131a';
+          ctx.fillText(tag, Math.round(rp.x) + 1, Math.round(rp.y) - 34);
+          ctx.fillStyle = rp.isGhost ? '#fca5a5' : (rp.color ?? '#38bdf8');
+          ctx.fillText(tag, Math.round(rp.x), Math.round(rp.y) - 35);
           ctx.restore();
-        }
+          if (rp.isGhost) {
+            ctx.save();
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([6, 6]);
+            ctx.beginPath();
+            ctx.arc(rp.x, rp.y, 70, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        });
       }
 
       // Local Player Slime with bounce, lean & attack core flash!
@@ -6410,6 +6482,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           playerY: p.y,
           remoteX: w.remotePlayer ? w.remotePlayer.x : null,
           remoteY: w.remotePlayer ? w.remotePlayer.y : null,
+          teammates: Array.from(w.remotePlayers.values()).map((rp) => {
+            const member = coopPeer.getMemberById(rp.id);
+            return {
+              id: rp.id,
+              nickname: rp.nickname ?? member?.nickname ?? '동료',
+              slimeId: rp.slimeId,
+              evoStage: rp.evoStage,
+              hp: Math.max(0, Math.round(rp.hp)),
+              maxHp: Math.max(1, rp.maxHp),
+              level: rp.level,
+              x: rp.x,
+              y: rp.y,
+              isGhost: rp.isGhost,
+              reviveProgress: rp.reviveProgress,
+              color: rp.color ?? member?.color ?? '#38bdf8',
+            };
+          }),
           altarX: w.altar.x,
           altarY: w.altar.y,
           chests: w.chests.map((c) => ({ ...c })),
@@ -6873,6 +6962,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           playerY={hud.playerY}
           remoteX={hud.remoteX}
           remoteY={hud.remoteY}
+          teammates={hud.teammates}
           altarX={hud.altarX}
           altarY={hud.altarY}
           bossSummoned={hud.bossSummoned}
@@ -6884,6 +6974,67 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             setShowMap(false);
           }}
         />
+      )}
+
+      {/* Right-Side Teammate Party Status HUD (Co-op Multiplayer Only) */}
+      {!isSoloMode && hud.teammates.length > 0 && !gameResult && (
+        <aside
+          className={`pointer-events-none fixed top-1/2 -translate-y-1/2 z-20 flex flex-col gap-2 w-[204px] transition-all ${
+            showMap ? 'right-[300px]' : 'right-4'
+          }`}
+        >
+          <div className="pixel-panel p-2.5 bg-[#121826]/90 flex flex-col gap-2">
+            <div className="text-[11px] text-[#fde047] border-b-2 border-[#11131a] pb-1 flex items-center justify-between pixel-text-outline-sm">
+              <span>👥 파티원 현황</span>
+              <span className="text-[#94a3b8] tabular-nums">{hud.teammates.length}명</span>
+            </div>
+            {hud.teammates.map((tm) => {
+              const tmHpPct = tm.maxHp > 0 ? Math.max(0, Math.min(100, (tm.hp / tm.maxHp) * 100)) : 0;
+              const downed = tm.isGhost || tm.hp <= 0;
+              return (
+                <div
+                  key={tm.id}
+                  className={`p-1.5 border-2 border-[#11131a] flex items-center gap-2 ${
+                    downed ? 'bg-[#450a0a]/90 border-[#ef4444]' : 'bg-[#0b0d17]/90'
+                  }`}
+                >
+                  <TeammateMiniPortrait slimeId={tm.slimeId} evoStage={tm.evoStage} isGhost={downed} />
+                  <div className="min-w-0 flex-1 flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                      <span className="flex items-center gap-1 min-w-0">
+                        <span
+                          className="w-2 h-2 border border-[#11131a] shrink-0"
+                          style={{ backgroundColor: tm.color }}
+                        />
+                        <span className="truncate text-[#f8fafc]">{tm.nickname}</span>
+                      </span>
+                      <span className="text-[#38bdf8] tabular-nums shrink-0">Lv.{tm.level}</span>
+                    </div>
+                    {downed ? (
+                      <div className="text-[10px] text-[#fca5a5] animate-pulse text-center bg-[#7f1d1d] border border-[#ef4444] py-0.5 leading-none">
+                        👻 부활 필요!
+                      </div>
+                    ) : (
+                      <div className="w-full h-3 bg-[#11131a] border border-[#334155] relative">
+                        <div
+                          className="h-full transition-none"
+                          style={{
+                            width: `${tmHpPct}%`,
+                            backgroundColor:
+                              tmHpPct > 45 ? '#22c55e' : tmHpPct > 22 ? '#eab308' : '#ef4444',
+                          }}
+                        />
+                        <span className="absolute inset-0 flex items-center justify-center text-[8px] text-[#fefce8] tabular-nums leading-none pixel-text-outline-sm">
+                          {tm.hp}/{tm.maxHp}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </aside>
       )}
       {/* Solo-Only 16-bit Pixel PAUSED Modal (freezes game loop) */}
       {isSoloMode && pauseOpen && !levelUpOptions && !evoCutscene && !gameResult && (

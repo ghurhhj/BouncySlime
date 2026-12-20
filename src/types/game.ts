@@ -583,9 +583,35 @@ export interface GameResult {
   newlyUnlockedStage: boolean;
 }
 
+export interface LobbyMemberInfo {
+  peerId: string;
+  nickname: string;
+  slimeId: SlimeId;
+  isHost: boolean;
+  isReady: boolean;
+  color: string;
+}
+
+export interface TeammateHudInfo {
+  id: string;
+  nickname: string;
+  slimeId: SlimeId;
+  evoStage: 1 | 2 | 3;
+  hp: number;
+  maxHp: number;
+  level: number;
+  x: number;
+  y: number;
+  isGhost: boolean;
+  reviveProgress: number;
+  color: string;
+}
+
 export interface RemotePlayerState {
   id: string;
   slimeId: SlimeId;
+  nickname?: string;
+  color?: string;
   x: number;
   y: number;
   facingX: number;
@@ -642,7 +668,9 @@ export interface BossAltarState {
 }
 
 export type CoopMessage =
-  | { type: 'join_info'; slimeId: SlimeId; name: string }
+  | { type: 'join_info'; peerId?: string; slimeId: SlimeId; name: string; isReady?: boolean }
+  | { type: 'lobby_update'; peerId: string; slimeId: SlimeId; isReady: boolean; nickname: string }
+  | { type: 'lobby_roster'; members: LobbyMemberInfo[] }
   | { type: 'start_game'; stageId: StageId; difficulty: DifficultyId; hostSlime: SlimeId }
   | {
       type: 'world_snap';
@@ -658,6 +686,7 @@ export type CoopMessage =
       enemies: CoopEnemySnapshot[];
       projs: CoopProjSnapshot[];
       hostPlayer: RemotePlayerState;
+      players?: RemotePlayerState[];
     }
   | { type: 'guest_state'; player: RemotePlayerState }
   | { type: 'guest_damage_enemy'; enemyId: number; amount: number; crit: boolean; mark?: boolean }

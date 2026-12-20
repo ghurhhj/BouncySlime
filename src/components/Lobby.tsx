@@ -166,6 +166,7 @@ export const Lobby: React.FC<LobbyProps> = ({
       unlockedSlimes: [...save.unlockedSlimes, id],
       selectedSlime: id,
     });
+    coopPeer.updateMySlime(id);
   };
 
   const handleSelectSlime = (id: SlimeId) => {
@@ -173,6 +174,7 @@ export const Lobby: React.FC<LobbyProps> = ({
     setFocusedSlime(id);
     if (save.unlockedSlimes.includes(id)) {
       onUpdateSave({ ...save, selectedSlime: id });
+      coopPeer.updateMySlime(id);
     }
   };
 
@@ -819,6 +821,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   stageId={currentStage.id}
                   difficulty={currentDiff.id}
                   slimeId={selectedSlimeDef.id}
+                  partyMembers={coopStatus.role !== 'solo' ? coopStatus.members : undefined}
                 />
                 {/* Crisp top corner stage & difficulty chips */}
                 <div className="absolute top-2 left-2 px-1.5 py-0.5 bg-[#11131a]/85 border-2 border-[#facc15] text-[#fef08a] text-[10px]">
@@ -960,26 +963,92 @@ export const Lobby: React.FC<LobbyProps> = ({
                         {coopStatus.roomCode}
                       </span>
                     </div>
-                    <div className="text-[#e2e8f0]">
-                      연결된 동료: {coopStatus.peerCount}명
-                      {coopStatus.partnerSlime && ` (${SLIME_MAP[coopStatus.partnerSlime].name})`}
+                    <div className="flex flex-col gap-1.5 border-t border-b border-[#252f4a] py-2">
+                      <div className="text-[#e2e8f0] flex items-center justify-between text-[11px] tabular-nums">
+                        <span>파티원 ({coopStatus.members.length}/4)</span>
+                        {coopStatus.totalGuestCount > 0 && (
+                          <span className={coopStatus.allGuestsReady ? 'text-[#4ade80]' : 'text-[#fbbf24]'}>
+                            준비 {coopStatus.readyGuestCount}/{coopStatus.totalGuestCount}
+                          </span>
+                        )}
+                      </div>
+                      {coopStatus.members.map((m) => (
+                        <div
+                          key={m.peerId}
+                          className="flex items-center justify-between gap-2 px-2 py-1 bg-[#141a29] border border-[#252f4a] text-[11px]"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 border border-[#11131a] shrink-0"
+                              style={{ backgroundColor: m.color }}
+                            />
+                            <span className="truncate" style={{ color: m.color }}>
+                              {m.nickname}
+                            </span>
+                            <span className="text-[#94a3b8] truncate">
+                              ({SLIME_MAP[m.slimeId].name.replace(' 슬라임', '')})
+                            </span>
+                          </div>
+                          <span
+                            className={`px-1 py-0.5 text-[9px] border border-[#11131a] whitespace-nowrap shrink-0 ${
+                              m.isHost
+                                ? 'bg-[#facc15] text-[#11131a]'
+                                : m.isReady
+                                  ? 'bg-[#16a34a] text-[#fefce8]'
+                                  : 'bg-[#334155] text-[#cbd5e1]'
+                            }`}
+                          >
+                            {m.isHost ? '방장' : m.isReady ? '✔ 준비 완료' : '⏳ 대기 중'}
+                          </span>
+                        </div>
+                      ))}
                     </div>
+
                     {coopStatus.role === 'host' && (
                       <button
-                        disabled={!coopStatus.connected || !deckComplete}
+                        disabled={!coopStatus.connected || !coopStatus.allGuestsReady || !deckComplete}
                         onClick={() => handleLaunch('host')}
-                        className="pixel-btn w-full py-2.5 bg-[#22c55e] text-[#052e16] text-sm cursor-pointer disabled:opacity-50"
+                        className={`pixel-btn w-full py-2.5 text-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                          coopStatus.connected && coopStatus.allGuestsReady && deckComplete
+                            ? 'bg-[#facc15] text-[#11131a] pixel-selected-gold'
+                            : 'bg-[#334155] text-[#cbd5e1]'
+                        }`}
                       >
                         {!deckComplete
                           ? '스킬 편성 완료 필요'
-                          : coopStatus.connected
-                            ? '협동 출격 시작!'
-                            : '동료 접속 대기 중...'}
+                          : !coopStatus.connected
+                            ? '동료 접속 대기 중...'
+                            : !coopStatus.allGuestsReady
+                              ? `팀원 준비 대기 중... (${coopStatus.readyGuestCount}/${coopStatus.totalGuestCount})`
+                              : '⚔️ 멀티 출격 시작!'}
                       </button>
                     )}
                     {coopStatus.role === 'guest' && (
-                      <div className="text-[#38bdf8] text-center py-1">
-                        방장이 출격을 시작하면 자동으로 진입합니다...
+                      <div className="flex flex-col gap-2">
+                        <button
+                          type="button"
+                          disabled={!deckComplete}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            coopPeer.setMyReady(!coopStatus.myReady);
+                          }}
+                          className={`pixel-btn w-full py-2.5 text-sm cursor-pointer disabled:opacity-50 ${
+                            coopStatus.myReady
+                              ? 'bg-[#7f1d1d] text-[#fecaca]'
+                              : 'bg-[#16a34a] text-[#fefce8]'
+                          }`}
+                        >
+                          {!deckComplete
+                            ? '스킬 편성 완료 필요'
+                            : coopStatus.myReady
+                              ? '✖ 준비 취소'
+                              : '✔ 준비 완료'}
+                        </button>
+                        <div className="text-[#38bdf8] text-center text-[11px]">
+                          {coopStatus.myReady
+                            ? '방장이 출격을 시작하면 자동으로 진입합니다!'
+                            : '준비 완료를 눌러 주세요.'}
+                        </div>
                       </div>
                     )}
                     <button

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { MapMagnetEntity, StageId, TreasureChestEntity } from '../types/game';
+import { MapMagnetEntity, StageId, TeammateHudInfo, TreasureChestEntity } from '../types/game';
 import { STAGE_MAP } from '../data/stages';
 
 interface WorldMapModalProps {
@@ -9,6 +9,7 @@ interface WorldMapModalProps {
   playerY: number;
   remoteX?: number | null;
   remoteY?: number | null;
+  teammates?: TeammateHudInfo[];
   altarX: number;
   altarY: number;
   bossSummoned: boolean;
@@ -25,6 +26,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   playerY,
   remoteX,
   remoteY,
+  teammates = [],
   altarX,
   altarY,
   bossSummoned,
@@ -158,31 +160,68 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     ctx.fillRect(ax - 5, ay - 3, 3, 4);
     ctx.fillRect(ax + 2, ay - 3, 3, 4);
 
-    // Co-op partner marker
-    if (remoteX !== null && remoteX !== undefined && remoteY !== null && remoteY !== undefined) {
+    // Co-op teammate markers (distinct cyan/green/pink dots + short nickname tags + pulsing downed ghost icon)
+    if (teammates.length > 0) {
+      ctx.font = 'bold 9px DungGeunMo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      for (const tm of teammates) {
+        const rx = Math.round(toX(tm.x));
+        const ry = Math.round(toY(tm.y));
+        if (tm.isGhost) {
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+          ctx.beginPath();
+          ctx.arc(rx, ry, 11, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          // Mini pixel ghost/skull beacon
+          ctx.fillStyle = '#11131a';
+          ctx.fillRect(rx - 6, ry - 6, 12, 11);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(rx - 4, ry - 4, 8, 7);
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(rx - 3, ry - 2, 2, 2);
+          ctx.fillRect(rx + 1, ry - 2, 2, 2);
+        } else {
+          ctx.fillStyle = '#11131a';
+          ctx.fillRect(rx - 6, ry - 6, 12, 12);
+          ctx.fillStyle = tm.color;
+          ctx.fillRect(rx - 4, ry - 4, 8, 8);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(rx - 2, ry - 2, 2, 2);
+        }
+        const label = tm.isGhost ? `${tm.nickname}!` : tm.nickname;
+        ctx.fillStyle = '#11131a';
+        ctx.fillText(label, rx + 1, ry - 7);
+        ctx.fillStyle = tm.isGhost ? '#fca5a5' : tm.color;
+        ctx.fillText(label, rx, ry - 8);
+      }
+    } else if (remoteX !== null && remoteX !== undefined && remoteY !== null && remoteY !== undefined) {
       const rx = Math.round(toX(remoteX));
       const ry = Math.round(toY(remoteY));
-      ctx.fillStyle = '#14161f';
+      ctx.fillStyle = '#11131a';
       ctx.fillRect(rx - 6, ry - 6, 12, 12);
       ctx.fillStyle = '#4ade80';
       ctx.fillRect(rx - 4, ry - 4, 8, 8);
     }
 
-    // Local Player marker (bright cyan slime beacon!)
+    // Local Player marker (bright yellow #facc15 beacon!)
     const px = Math.round(toX(playerX));
     const py = Math.round(toY(playerY));
-    ctx.strokeStyle = '#e0f2fe';
+    ctx.strokeStyle = '#fef08a';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(px, py, 10, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = '#14161f';
+    ctx.fillStyle = '#11131a';
     ctx.fillRect(px - 6, py - 6, 12, 12);
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#facc15';
     ctx.fillRect(px - 4, py - 4, 8, 8);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(px - 2, py - 2, 3, 3);
-  }, [altarX, altarY, bossSummoned, chests, magnets, playerX, playerY, remoteX, remoteY, stage, worldHalf]);
+  }, [altarX, altarY, bossSummoned, chests, magnets, playerX, playerY, remoteX, remoteY, stage, teammates, worldHalf]);
 
   return (
     <div className="pointer-events-none fixed right-6 top-1/2 -translate-y-1/2 z-30 opacity-[0.88]">
@@ -216,7 +255,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
         <div className="grid grid-cols-2 gap-1 text-[10px] text-[#e2e8f0] bg-[#0b0d17]/80 border border-[#d97706]/60 p-1.5">
           <div className="flex items-center gap-1.5">
-            <span className="inline-block w-2.5 h-2.5 bg-[#38bdf8] border border-white" />
+            <span className="inline-block w-2.5 h-2.5 bg-[#facc15] border border-white" />
             <span>내 위치</span>
           </div>
           <div className="flex items-center gap-1">
@@ -231,9 +270,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             <span>🧲</span>
             <span>전체 자석 ({magnetCount}/2)</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="inline-block w-2.5 h-2.5 bg-[#4ade80] border border-[#14161f]" />
-            <span>협동 동료</span>
+          <div className="flex items-center gap-1 col-span-2">
+            <span className="inline-block w-2 h-2 bg-[#38bdf8] border border-[#14161f]" />
+            <span className="inline-block w-2 h-2 bg-[#4ade80] border border-[#14161f]" />
+            <span className="inline-block w-2 h-2 bg-[#f472b6] border border-[#14161f]" />
+            <span className="ml-0.5">협동 동료</span>
           </div>
         </div>
         <div className="text-[10px] text-center text-[#94a3b8] tabular-nums">
