@@ -11,7 +11,6 @@ import {
 } from '../data/skills';
 
 const STORAGE_KEY = 'slime_survivor_save_v1';
-const OBFUSCATE_KEY = 'SLIME_CORE_2026';
 
 export const DEFAULT_SAVE: SaveData = {
   version: 1,
@@ -32,10 +31,16 @@ export const DEFAULT_SAVE: SaveData = {
     stage1BossHalfHpClear: false,
     stage2BossLowHitClear: false,
     stage3BossClear: false,
+    golemBoss10sClear: false,
+    vampireNoHealClear: false,
+    ninjaStage4LowHitClear: false,
+    frostQueenClear: false,
+    voidBossClear: false,
     projectilesEvadedOrDestroyed: 0,
     fallenKnightsDefeated: 0,
     totalKills: 0,
     totalRuns: 0,
+    maxRunKills: 0,
   },
   muted: false,
   settings: {
@@ -43,35 +48,86 @@ export const DEFAULT_SAVE: SaveData = {
     sfxVolume: 80,
     screenShake: true,
     showDamageNumbers: true,
-    lowSpecMode: false,
   },
   unlockedShopSkills: [],
   skillDuplicates: {},
   deckActives: [...DEFAULT_DECK_ACTIVES],
   deckPassives: [...DEFAULT_DECK_PASSIVES],
+  lastResetAck: 0,
 };
 
-function mergeWithDefault(raw: Partial<SaveData> | null): SaveData {
+export function createFreshStarterSave(
+  prev?: Pick<SaveData, 'muted' | 'settings'>,
+  resetAckTimestamp = Date.now()
+): SaveData {
+  const fresh = structuredClone(DEFAULT_SAVE);
+  if (prev) {
+    fresh.muted = prev.muted;
+    fresh.settings = { ...prev.settings };
+  }
+  fresh.lastResetAck = resetAckTimestamp;
+  return fresh;
+}
+
+export function mergeWithDefault(raw: Partial<SaveData> | null): SaveData {
   if (!raw || typeof raw !== 'object') return structuredClone(DEFAULT_SAVE);
-  return {
-    version: 1,
-    gold: typeof raw.gold === 'number' && Number.isFinite(raw.gold) ? Math.max(0, Math.floor(raw.gold)) : 0,
-    unlockedSlimes: Array.isArray(raw.unlockedSlimes) && raw.unlockedSlimes.length > 0
-      ? Array.from(new Set(['jelly' as SlimeId, ...raw.unlockedSlimes]))
-      : ['jelly'],
-    selectedSlime: raw.selectedSlime && SLIME_MAP[raw.selectedSlime] ? raw.selectedSlime : 'jelly',
-    unlockedStages: Array.isArray(raw.unlockedStages) && raw.unlockedStages.length > 0
+
+  const rawEvaded = Math.max(0, raw.stats?.projectilesEvadedOrDestroyed ?? 0);
+  const unlockedSlimes = (() => {
+    const base: SlimeId[] = ['jelly'];
+    if (Array.isArray(raw.unlockedSlimes)) {
+      for (const id of raw.unlockedSlimes) {
+        if (typeof id !== 'string' || !(id in SLIME_MAP)) continue;
+        if (!base.includes(id as SlimeId)) {
+          base.push(id as SlimeId);
+        }
+      }
+    }
+    return base;
+  })();
+
+  const selectedSlime: SlimeId =
+    raw.selectedSlime &&
+    SLIME_MAP[raw.selectedSlime] &&
+    unlockedSlimes.includes(raw.selectedSlime)
+      ? raw.selectedSlime
+      : 'jelly';
+
+  const unlockedStages: StageId[] =
+    Array.isArray(raw.unlockedStages) && raw.unlockedStages.length > 0
       ? Array.from(
           new Set([
             1 as StageId,
-            ...raw.unlockedStages.filter((id): id is StageId => typeof id === 'number' && id >= 1 && id <= 8),
+            ...raw.unlockedStages.filter(
+              (id): id is StageId => typeof id === 'number' && id >= 1 && id <= 12
+            ),
           ])
         ).sort((a, b) => a - b)
-      : [1],
-    selectedStage: raw.selectedStage && raw.selectedStage >= 1 && raw.selectedStage <= 8 ? raw.selectedStage : 1,
-    selectedDifficulty: raw.selectedDifficulty && ['EASY', 'NORMAL', 'HARD', 'NIGHTMARE'].includes(raw.selectedDifficulty)
-      ? raw.selectedDifficulty
-      : 'NORMAL',
+      : [1];
+
+  const selectedStage: StageId =
+    raw.selectedStage &&
+    raw.selectedStage >= 1 &&
+    raw.selectedStage <= 12 &&
+    unlockedStages.includes(raw.selectedStage)
+      ? raw.selectedStage
+      : 1;
+
+  return {
+    version: 1,
+    gold:
+      typeof raw.gold === 'number' && Number.isFinite(raw.gold)
+        ? Math.max(0, Math.floor(raw.gold))
+        : 0,
+    unlockedSlimes,
+    selectedSlime,
+    unlockedStages,
+    selectedStage,
+    selectedDifficulty:
+      raw.selectedDifficulty &&
+      ['EASY', 'NORMAL', 'HARD', 'NIGHTMARE'].includes(raw.selectedDifficulty)
+        ? raw.selectedDifficulty
+        : 'NORMAL',
     upgrades: {
       attack: Math.max(0, Math.min(30, raw.upgrades?.attack ?? 0)),
       maxHp: Math.max(0, Math.min(30, raw.upgrades?.maxHp ?? 0)),
@@ -83,10 +139,16 @@ function mergeWithDefault(raw: Partial<SaveData> | null): SaveData {
       stage1BossHalfHpClear: Boolean(raw.stats?.stage1BossHalfHpClear),
       stage2BossLowHitClear: Boolean(raw.stats?.stage2BossLowHitClear),
       stage3BossClear: Boolean(raw.stats?.stage3BossClear),
-      projectilesEvadedOrDestroyed: Math.max(0, raw.stats?.projectilesEvadedOrDestroyed ?? 0),
+      golemBoss10sClear: Boolean(raw.stats?.golemBoss10sClear),
+      vampireNoHealClear: Boolean(raw.stats?.vampireNoHealClear),
+      ninjaStage4LowHitClear: Boolean(raw.stats?.ninjaStage4LowHitClear),
+      frostQueenClear: Boolean(raw.stats?.frostQueenClear),
+      voidBossClear: Boolean(raw.stats?.voidBossClear),
+      projectilesEvadedOrDestroyed: rawEvaded,
       fallenKnightsDefeated: Math.max(0, raw.stats?.fallenKnightsDefeated ?? 0),
       totalKills: Math.max(0, raw.stats?.totalKills ?? 0),
       totalRuns: Math.max(0, raw.stats?.totalRuns ?? 0),
+      maxRunKills: Math.max(0, raw.stats?.maxRunKills ?? 0),
     },
     muted: Boolean(raw.muted),
     settings: {
@@ -101,10 +163,11 @@ function mergeWithDefault(raw: Partial<SaveData> | null): SaveData {
       screenShake: raw.settings?.screenShake !== undefined ? Boolean(raw.settings.screenShake) : true,
       showDamageNumbers:
         raw.settings?.showDamageNumbers !== undefined ? Boolean(raw.settings.showDamageNumbers) : true,
-      lowSpecMode: raw.settings?.lowSpecMode !== undefined ? Boolean(raw.settings.lowSpecMode) : false,
     },
     unlockedShopSkills: Array.isArray(raw.unlockedShopSkills)
-      ? Array.from(new Set(raw.unlockedShopSkills.filter((id): id is SkillId => typeof id === 'string')))
+      ? Array.from(
+          new Set(raw.unlockedShopSkills.filter((id): id is SkillId => typeof id === 'string'))
+        )
       : [],
     skillDuplicates: (() => {
       const out: Partial<Record<SkillId, number>> = {};
@@ -153,6 +216,10 @@ function mergeWithDefault(raw: Partial<SaveData> | null): SaveData {
         )
       ).slice(0, DECK_PASSIVE_LIMIT);
     })(),
+    lastResetAck:
+      typeof raw.lastResetAck === 'number' && Number.isFinite(raw.lastResetAck)
+        ? raw.lastResetAck
+        : 0,
   };
 }
 
@@ -169,68 +236,8 @@ export function loadSaveData(): SaveData {
 export function persistSaveData(data: SaveData): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    // Trigger modular Firebase Cloud Sync hook (stub)
-    void syncSaveToCloudStub(data);
   } catch {
     // Ignore storage quota errors gracefully
-  }
-}
-
-function xorString(input: string, key: string): string {
-  let out = '';
-  for (let i = 0; i < input.length; i++) {
-    out += String.fromCharCode(input.charCodeAt(i) ^ key.charCodeAt(i % key.length));
-  }
-  return out;
-}
-
-export function computeChecksum(payload: string): string {
-  let hash = 2166136261;
-  for (let i = 0; i < payload.length; i++) {
-    hash ^= payload.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
-}
-
-export function exportSaveCode(data: SaveData): string {
-  const json = JSON.stringify(data);
-  const checksum = computeChecksum(json);
-  const packed = `${checksum}|${json}`;
-  const xored = xorString(packed, OBFUSCATE_KEY);
-  const bytes = new TextEncoder().encode(xored);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return `SS1:${btoa(binary)}`;
-}
-
-export function importSaveCode(code: string): { ok: true; data: SaveData } | { ok: false; error: string } {
-  try {
-    const trimmed = code.trim();
-    if (!trimmed.startsWith('SS1:')) {
-      return { ok: false, error: '올바른 세이브 코드 형식(SS1:...)이 아닙니다.' };
-    }
-    const b64 = trimmed.slice(4);
-    const binary = atob(b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const xored = new TextDecoder().decode(bytes);
-    const packed = xorString(xored, OBFUSCATE_KEY);
-    const sep = packed.indexOf('|');
-    if (sep === -1) return { ok: false, error: '손상된 세이브 코드입니다.' };
-    const checksum = packed.slice(0, sep);
-    const json = packed.slice(sep + 1);
-    if (computeChecksum(json) !== checksum) {
-      return { ok: false, error: '체크섬이 일치하지 않습니다. 코드가 변경되었거나 손상되었습니다.' };
-    }
-    const parsed = JSON.parse(json) as Partial<SaveData>;
-    return { ok: true, data: mergeWithDefault(parsed) };
-  } catch {
-    return { ok: false, error: '세이브 코드를 해독할 수 없습니다.' };
   }
 }
 
@@ -244,16 +251,12 @@ export function checkAutoUnlocks(save: SaveData): { nextSave: SaveData; unlocked
     }
   };
   if (next.stats.stage1BossHalfHpClear) add('alchemist');
-  if (next.stats.stage2BossLowHitClear) add('golem');
+  if (next.stats.golemBoss10sClear) add('golem');
   if (next.stats.projectilesEvadedOrDestroyed >= 30) add('mirror');
   if (next.stats.fallenKnightsDefeated >= 50) add('necro');
+  if (next.stats.vampireNoHealClear) add('vampire');
+  if (next.stats.ninjaStage4LowHitClear) add('ninja');
+  if (next.stats.frostQueenClear) add('thunder');
+  if (next.stats.voidBossClear || next.gold >= 50000) add('chrono');
   return { nextSave: next, unlocked };
-}
-
-/**
- * Modular Firebase Cloud Sync Hook Stub.
- * Replace this body with Firestore setDoc/getDoc when cloud sync is enabled.
- */
-export async function syncSaveToCloudStub(_data: SaveData): Promise<{ synced: boolean }> {
-  return { synced: false };
 }

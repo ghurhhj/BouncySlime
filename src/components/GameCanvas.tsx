@@ -52,6 +52,8 @@ import {
   isSkillShopLocked,
 } from '../data/skills';
 import {
+  ASTRAL_AVATAR_SPEC,
+  BLOOD_CRYSTAL_SPEC,
   DIFFICULTY_MAP,
   FALLEN_KNIGHT_SPIRIT,
   HUNTING_HOUND_SPEC,
@@ -60,7 +62,6 @@ import {
   SHADOW_CLONE_SPEC,
   STAGES,
   STAGE_MAP,
-  getPartyScaling,
 } from '../data/stages';
 import {
   drawBossAltar,
@@ -88,11 +89,10 @@ interface GameCanvasProps {
   stageId: StageId;
   difficulty: DifficultyId;
   slimeId: SlimeId;
-  partyCount?: number;
   onToggleMute: () => void;
   onUpdateSettings: (next: GameSettings) => void;
   onFinishRun: (nextSave: SaveData, result: GameResult) => void;
-  onExitToLobby: (notice?: string) => void;
+  onExitToLobby: () => void;
   onUnlockAllShopSkills?: () => void;
 }
 
@@ -146,7 +146,6 @@ interface HudSnapshot {
   mechaOverheated: number;
   isGhost: boolean;
   reviveProgress: number;
-  revivesRemaining: number;
   allyCount: number;
   speedBoostActive: boolean;
   spawnPhaseLabel: string;
@@ -192,8 +191,6 @@ const TeammateMiniPortrait: React.FC<{ slimeId: SlimeId; evoStage: 1 | 2 | 3; is
 const WORLD_HALF = 2250; // 4500 x 4500 playable arena
 const WORLD_CLAMP = WORLD_HALF - 38;
 const LEVEL_UP_TIME_LIMIT = 15.0;
-const REPULSION_BARRIER_RADIUS = 150;
-const MAX_REVIVE_CHARGES = 2;
 
 const formatTime = (sec: number): string => {
   const s = Math.max(0, Math.floor(sec));
@@ -295,7 +292,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   stageId,
   difficulty,
   slimeId,
-  partyCount,
   onToggleMute,
   onUpdateSettings,
   onFinishRun,
@@ -311,12 +307,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const stage = STAGE_MAP[stageId];
   const diff = DIFFICULTY_MAP[difficulty];
   const slimeDef = SLIME_MAP[slimeId];
-  const lockedPartyCountRef = useRef<number>(
-    mode === 'solo'
-      ? 1
-      : Math.max(2, Math.min(4, partyCount ?? coopPeer.getPartyMembers().length))
-  );
-  const partyScale = getPartyScaling(lockedPartyCountRef.current);
 
   const [levelUpOptions, setLevelUpOptions] = useState<LevelUpOption[] | null>(null);
   const [rerollsLeft, setRerollsLeft] = useState(5);
@@ -330,28 +320,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [roomCodeCopied, setRoomCodeCopied] = useState(false);
   const [levelUpTimer, setLevelUpTimer] = useState<number>(LEVEL_UP_TIME_LIMIT);
-  const screenShakeEnabledRef = useRef(save.settings.lowSpecMode ? false : save.settings.screenShake);
+  const screenShakeEnabledRef = useRef(save.settings.screenShake);
   const showDamageNumbersRef = useRef(save.settings.showDamageNumbers);
-  const lowSpecModeRef = useRef(save.settings.lowSpecMode);
-  const claimedDropIdsRef = useRef<Set<string>>(new Set());
-  const reviveAccumRef = useRef<Map<string, number>>(new Map());
   const pauseOpenRef = useRef(false);
   const modalBlockingPauseRef = useRef(false);
   const levelUpOptionsRef = useRef<LevelUpOption[] | null>(null);
-  const levelUpModalOpenRef = useRef(false);
   const levelUpAutoPickedRef = useRef(false);
   const isSoloMode = mode === 'solo';
 
   useEffect(() => {
-    lowSpecModeRef.current = save.settings.lowSpecMode;
-    screenShakeEnabledRef.current = save.settings.lowSpecMode ? false : save.settings.screenShake;
-    if (save.settings.lowSpecMode && worldRef.current) {
-      worldRef.current.slimeTrail = [];
-      if (worldRef.current.particles.length > 30) {
-        worldRef.current.particles.length = 30;
-      }
-    }
-  }, [save.settings.lowSpecMode, save.settings.screenShake]);
+    screenShakeEnabledRef.current = save.settings.screenShake;
+  }, [save.settings.screenShake]);
 
   useEffect(() => {
     showDamageNumbersRef.current = save.settings.showDamageNumbers;
@@ -391,7 +370,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     mechaOverheated: 0,
     isGhost: false,
     reviveProgress: 0,
-    revivesRemaining: MAX_REVIVE_CHARGES,
     allyCount: 0,
     speedBoostActive: false,
     spawnPhaseLabel: '1단계 · 초입',
@@ -441,11 +419,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     bossSummoned: boolean;
     bossDefeated: boolean;
     bossId: number | null;
+    bossSpawnTime: number | null;
+    usedHealingSkillThisRun: boolean;
+    vampireHealBucket: number;
+    thunderCastCount: number;
+    majinOrbs: Array<{ x: number; y: number; life: number }>;
     altar: BossAltarState;
     chests: TreasureChestEntity[];
     chestsOpened: number;
     magnets: MapMagnetEntity[];
-    revivesRemaining: number;
     slimeTrail: Array<{ x: number; y: number; life: number; maxLife: number; radius: number }>;
     screenShake: number;
     snapshotTimer: number;
@@ -471,23 +453,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     particles: Particle[];
   } | null>(null);
 
-  // Trigger 0.4s glowing blue repulsion barrier (150px radius) when closing Level-Up or Evolution modal
+  // Trigger 0.4s glowing blue repulsion barrier when closing Level-Up or Evolution modal
   const activateRepulsionBarrier = useCallback(() => {
     const w = worldRef.current;
     if (!w) return;
     w.player.barrierTimer = 0.4;
-    w.player.barrierRadius = REPULSION_BARRIER_RADIUS;
+    w.player.barrierRadius = 120;
     w.player.invulnTimer = Math.max(w.player.invulnTimer, 0.45);
     soundEngine.playBarrier();
     for (const e of w.enemies) {
       const dx = e.x - w.player.x;
       const dy = e.y - w.player.y;
       const dist = Math.hypot(dx, dy) || 1;
-      const minDist = REPULSION_BARRIER_RADIUS + e.radius;
-      if (dist < minDist) {
+      if (dist < 120 + e.radius) {
         const nx = dx / dist;
         const ny = dy / dist;
-        const targetDist = minDist + 6;
+        const targetDist = 128 + e.radius;
         e.x = w.player.x + nx * targetDist;
         e.y = w.player.y + ny * targetDist;
         e.vx += nx * 160;
@@ -497,7 +478,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     w.projectiles = w.projectiles.filter((pr) => {
       if (!pr.fromEnemy) return true;
       const d = Math.hypot(pr.x - w.player.x, pr.y - w.player.y);
-      if (d <= REPULSION_BARRIER_RADIUS + pr.radius) {
+      if (d <= 125) {
         w.evadedCountRun++;
         return false;
       }
@@ -542,10 +523,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     (x: number, y: number, color: string, count: number, speed = 130, size = 4) => {
       const w = worldRef.current;
       if (!w) return;
-      const cap = lowSpecModeRef.current ? 30 : 320;
-      const emitCount = lowSpecModeRef.current ? Math.max(1, Math.min(3, Math.ceil(count * 0.25))) : count;
-      for (let i = 0; i < emitCount; i++) {
-        if (w.particles.length >= cap) break;
+      for (let i = 0; i < count; i++) {
+        if (w.particles.length > 320) break;
         const a = Math.random() * Math.PI * 2;
         const spd = (0.35 + Math.random() * 0.75) * speed;
         w.particles.push({
@@ -569,7 +548,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Balanced Goblin Slime gold scaling: +1% per 1,000G held, strict cap +35%
       const goblinBonus =
         p.slimeId === 'goblin' ? Math.min(0.35, Math.floor(p.runGold / 1000) * 0.01) : 0;
-      const finalDmgMult = forgeDmg * (1 + goblinBonus);
+      const absStacks = p.absorptionStacks ?? 0;
+      const majinBonus =
+        p.slimeId === 'majin'
+          ? absStacks >= 600
+            ? 0.6
+            : absStacks >= 300
+              ? 0.35
+              : absStacks >= 100
+                ? 0.15
+                : 0
+          : 0;
+      const finalDmgMult = forgeDmg * (1 + goblinBonus) * (1 + majinBonus);
 
       const forgeCd = Math.min(0.3, save.upgrades.attackSpeed * 0.02);
       const watchLv = p.passiveSkills.clockworkWatch ?? 0;
@@ -603,7 +593,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           : 0;
 
       const sigCritBonus = Math.min(0.45, Math.max(0, p.signatureLevel - 10) * 0.012);
-      const critChance = Math.min(0.85, save.upgrades.crit * 0.02 + sigCritBonus + purseCrit);
+      const ninjaSpdBonus =
+        p.slimeId === 'ninja'
+          ? Math.min(0.3, Math.max(0, Math.floor((p.speed - 150) / 10)) * 0.01)
+          : 0;
+      const critChance = Math.min(0.85, save.upgrades.crit * 0.02 + sigCritBonus + purseCrit + ninjaSpdBonus);
 
       // Shop Passive: gemAppraiser (+XP/Gold & +Chest Gold)
       const gemLv = p.passiveSkills.gemAppraiser ?? 0;
@@ -772,10 +766,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       const opts = buildLevelUpOptions(p);
       soundEngine.playLevelUp();
-      // Do NOT pause the world/enemies/timer during Level-Up (keeps Solo & Co-op real-time and synced!)
-      levelUpModalOpenRef.current = true;
-      p.barrierRadius = REPULSION_BARRIER_RADIUS;
-      p.invulnTimer = Math.max(p.invulnTimer, 0.5);
+      pausedByModalRef.current = true;
+      p.invulnTimer = 999;
       setLevelUpOptions(opts);
     },
     [buildLevelUpOptions, addFloatingText]
@@ -798,11 +790,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         case 'mirror': progress = p.mirrorReflections; break;
         case 'necro': progress = p.wraithsRaised; break;
         case 'mecha': progress = Math.floor(p.mechaFrenzyTime); break;
+        case 'vampire': progress = Math.floor(p.vampireLifesteal ?? 0); break;
+        case 'ninja': progress = p.ninjaCrits ?? 0; break;
+        case 'thunder': progress = p.thunderShocks ?? 0; break;
+        case 'chrono': progress = p.chronoDistortKills ?? 0; break;
+        case 'majin': progress = p.absorptionStacks ?? 0; break;
       }
       p.evoProgress = progress;
 
       const target = p.evoStage === 1 ? slimeDef.evolution.stage2Target : slimeDef.evolution.stage3Target;
-      if (progress >= target && !pausedByModalRef.current && !levelUpModalOpenRef.current && !gameOverRef.current) {
+      if (progress >= target && !pausedByModalRef.current && !gameOverRef.current) {
         const fromStage = p.evoStage;
         const toStage = (fromStage + 1) as 2 | 3;
         p.evoStage = toStage;
@@ -834,18 +831,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         addFloatingText(p.x, p.y - 30, `★ ${slimeDef.signatureName} Lv.${opt.nextLevel}!`, '#fde047', 1.2);
       } else if (opt.kind === 'active') {
         p.activeSkills[opt.id as ActiveSkillId] = opt.nextLevel;
+        if (opt.id === 'healingRing') w.usedHealingSkillThisRun = true;
       } else if (opt.kind === 'passive') {
         const pid = opt.id as PassiveSkillId;
         const prevLv = p.passiveSkills[pid] ?? 0;
         p.passiveSkills[pid] = opt.nextLevel;
+        if (pid === 'absorptionSponge') w.usedHealingSkillThisRun = true;
         if (pid === 'thickShell') {
           const gainedHp = (opt.nextLevel - prevLv) * 20;
           p.maxHp += gainedHp;
           p.hp = Math.min(p.maxHp, p.hp + gainedHp);
         }
       } else if (opt.kind === 'heal') {
-        p.hp = Math.min(p.maxHp, p.hp + 20);
-        addFloatingText(p.x, p.y - 26, '+20 HP 회복!', '#4ade80', 1.15);
+        w.usedHealingSkillThisRun = true;
+        const healAmt = p.slimeId === 'vampire' ? Math.max(1, Math.round(20 * 0.3)) : 20;
+        p.hp = Math.min(p.maxHp, p.hp + healAmt);
+        addFloatingText(p.x, p.y - 26, `+${healAmt} HP 회복!`, '#4ade80', 1.15);
       } else if (opt.kind === 'gold') {
         p.runGold += 50;
         soundEngine.playCoin();
@@ -856,15 +857,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         openLevelUpModal(p);
         return;
       }
-      if (p.xp >= p.xpToNext) {
-        p.xp -= p.xpToNext;
-        p.level += 1;
-        p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
-        openLevelUpModal(p);
-        return;
-      }
-      levelUpModalOpenRef.current = false;
       setLevelUpOptions(null);
+      pausedByModalRef.current = false;
       p.invulnTimer = 0;
       activateRepulsionBarrier();
       checkEvolution(p);
@@ -897,15 +891,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       openLevelUpModal(p);
       return;
     }
-    if (p.xp >= p.xpToNext) {
-      p.xp -= p.xpToNext;
-      p.level += 1;
-      p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
-      openLevelUpModal(p);
-      return;
-    }
-    levelUpModalOpenRef.current = false;
     setLevelUpOptions(null);
+    pausedByModalRef.current = false;
     p.invulnTimer = 0;
     activateRepulsionBarrier();
     checkEvolution(p);
@@ -914,7 +901,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   // 15.0s real-time countdown timer for the 3-Choice Level-Up Modal
   useEffect(() => {
     levelUpOptionsRef.current = levelUpOptions;
-    levelUpModalOpenRef.current = Boolean(levelUpOptions && levelUpOptions.length > 0);
     if (!levelUpOptions || levelUpOptions.length === 0) {
       levelUpAutoPickedRef.current = false;
       setLevelUpTimer(LEVEL_UP_TIME_LIMIT);
@@ -958,14 +944,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       isSpirit: boolean,
       angleOffset?: number,
       eliteBoost = false,
-      explicitPos?: { x: number; y: number }
+      explicitPos?: { x: number; y: number },
+      targetPlayerId?: string,
+      anchorPos?: { x: number; y: number }
     ) => {
       const w = worldRef.current;
       if (!w) return;
       const ang = angleOffset ?? Math.random() * Math.PI * 2;
-      const dist = isBoss ? 340 : 470 + Math.random() * 140;
-      const x = explicitPos ? explicitPos.x : w.player.x + Math.cos(ang) * dist;
-      const y = explicitPos ? explicitPos.y : w.player.y + Math.sin(ang) * dist;
+      const dist = isBoss ? 340 : 620 + Math.random() * 160;
+      const originX = anchorPos ? anchorPos.x : w.player.x;
+      const originY = anchorPos ? anchorPos.y : w.player.y;
+      const x = explicitPos ? explicitPos.x : originX + Math.cos(ang) * dist;
+      const y = explicitPos ? explicitPos.y : originY + Math.sin(ang) * dist;
       const isScaledWraith = spec.type === 'fallenKnightSpirit' && w.time >= 300;
       const wraithExtraMin = isScaledWraith ? Math.max(0, Math.floor((w.time - 300) / 60)) : 0;
       const wraithHpMult = isScaledWraith ? Math.pow(1.45, wraithExtraMin) : 1;
@@ -977,15 +967,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           : 1 + w.time / 280;
       const eliteMult = eliteBoost ? 1.35 : 1.0;
       const chestMult = 1 + w.chestsOpened * 0.05;
-      const maxHp = Math.round(
-        spec.hp *
-          diff.enemyHpMult *
-          partyScale.enemyHpMult *
-          timeScale *
-          eliteMult *
-          chestMult *
-          wraithHpMult
-      );
+      const maxHp = Math.round(spec.hp * diff.enemyHpMult * timeScale * eliteMult * chestMult * wraithHpMult);
       const speedVal = isScaledWraith
         ? Math.min(320, 165 + wraithExtraMin * 12)
         : spec.speed * diff.enemySpdMult * (eliteBoost ? 1.1 : 1);
@@ -1001,12 +983,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         maxHp,
         speed: speedVal,
         damage: Math.round(
-          spec.damage *
-            diff.enemyDmgMult *
-            partyScale.enemyDmgMult *
-            (eliteBoost ? 1.15 : 1) *
-            chestMult *
-            wraithDmgMult
+          spec.damage * diff.enemyDmgMult * (eliteBoost ? 1.15 : 1) * chestMult * wraithDmgMult
         ),
         radius: eliteBoost ? spec.radius + 2 : spec.radius,
         xp: Math.round(spec.xp * (eliteBoost ? 1.3 : 1)),
@@ -1025,6 +1002,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         animPhase: Math.random() * 6,
         bossPatternTimer: 2.5,
         bossPhase: 0,
+        targetPlayerId: targetPlayerId ?? w.player.id,
       });
       return id;
     },
@@ -1040,6 +1018,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return;
     }
     w.bossSummoned = true;
+    w.bossSpawnTime = w.time;
     w.enemies = w.enemies.filter((e) => e.isBoss);
     w.projectiles = w.projectiles.filter((pr) => !pr.fromEnemy);
     const id = spawnEnemyFromSpec(stage.boss, true, false, -Math.PI / 2);
@@ -1059,7 +1038,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       p.xp = 0;
       p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
       setEvoCutscene(null);
-      if (levelUpModalOpenRef.current) {
+      if (pausedByModalRef.current && levelUpOptions) {
         pendingQaLevelUpsRef.current += count;
       } else {
         pendingQaLevelUpsRef.current += Math.max(0, count - 1);
@@ -1086,7 +1065,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (p.slimeId === 'mecha' && targetStage === 3) p.mechaOverheated = 0;
       if (p.slimeId === 'golem') p.rockArmor = targetStage === 1 ? 0 : targetStage === 2 ? 3 : 5;
       if (p.slimeId === 'mirror') p.mirrorWards = targetStage === 3 ? 4 : 2;
-      levelUpModalOpenRef.current = false;
       setLevelUpOptions(null);
       pendingQaLevelUpsRef.current = 0;
 
@@ -1188,6 +1166,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       bossHazardsRef.current = [];
       enemyZonesRef.current = [];
       w.bossSummoned = true;
+      w.bossSpawnTime = w.time;
       const id = spawnEnemyFromSpec(foundStage.boss, true, false, -Math.PI / 2);
       w.bossId = id ?? null;
       w.warningText = `⚔️ [QA] 보스 출현: ${foundStage.boss.name}!`;
@@ -1331,16 +1310,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       nextSave.gold += totalEarned;
       nextSave.stats.totalKills += w.player.kills;
       nextSave.stats.totalRuns += 1;
+      nextSave.stats.maxRunKills = Math.max(nextSave.stats.maxRunKills ?? 0, w.player.kills);
       nextSave.stats.projectilesEvadedOrDestroyed += w.evadedCountRun;
       nextSave.stats.fallenKnightsDefeated += w.fallenKillsRun;
 
       let newlyUnlockedStage = false;
       if (victory) {
         if (stageId === 1 && w.player.hp >= w.player.maxHp * 0.5) nextSave.stats.stage1BossHalfHpClear = true;
-        if (stageId === 3 && w.player.hitsTaken <= 5) nextSave.stats.stage2BossLowHitClear = true;
-        if (stageId === 5) nextSave.stats.stage3BossClear = true;
+        if (stageId === 3 && w.bossSpawnTime !== null && w.time - w.bossSpawnTime <= 10.0) {
+          nextSave.stats.golemBoss10sClear = true;
+        }
+        if (stageId === 4 && w.player.hitsTaken <= 10) {
+          nextSave.stats.ninjaStage4LowHitClear = true;
+        }
+        if (stageId === 5) {
+          nextSave.stats.stage3BossClear = true;
+          const equippedHeal =
+            (w.player.activeSkills.healingRing ?? 0) > 0 ||
+            (w.player.passiveSkills.absorptionSponge ?? 0) > 0;
+          if (!w.usedHealingSkillThisRun && !equippedHeal) {
+            nextSave.stats.vampireNoHealClear = true;
+          }
+        }
+        if (stageId === 6) nextSave.stats.frostQueenClear = true;
+        if (stageId === 8) nextSave.stats.voidBossClear = true;
         const nextStg = (stageId + 1) as StageId;
-        if (nextStg <= 8 && !nextSave.unlockedStages.includes(nextStg)) {
+        if (nextStg <= 12 && !nextSave.unlockedStages.includes(nextStg)) {
           nextSave.unlockedStages.push(nextStg);
           newlyUnlockedStage = true;
         }
@@ -1377,7 +1372,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const mods = getPlayerMods(p);
       let dmg = baseAmount * mods.finalDmgMult;
       if (options?.isCommon) dmg *= 1 + slimeDef.commonDmgMod;
-      if (p.slimeId === 'necro' && !options?.isCommon) dmg *= 1 + slimeDef.commonDmgMod;
+      if ((p.slimeId === 'necro' || p.slimeId === 'chrono') && !options?.isCommon) {
+        dmg *= 1 + slimeDef.commonDmgMod;
+      }
 
       const eyeLv = p.passiveSkills.huntersEye ?? 0;
       if (eyeLv > 0) {
@@ -1443,9 +1440,51 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         spawnParticles(enemy.x, enemy.y, '#e0f2fe', 2, 105, 3);
       }
 
+      if (isCrit && p.slimeId === 'ninja') {
+        p.ninjaCrits = (p.ninjaCrits ?? 0) + 1;
+        checkEvolution(p);
+      }
+
       if (enemy.hp <= 0) {
         w.player.kills += 1;
         if (enemy.isSpirit) w.fallenKillsRun += 1;
+        // Chrono Slime: killing enemies inside distortion zone reduces all active skill CDs by 0.3s
+        if (p.slimeId === 'chrono') {
+          const inDistort = w.hazards.some(
+            (hz) => hz.kind === 'chronoField' && Math.hypot(enemy.x - hz.x, enemy.y - hz.y) <= hz.radius + enemy.radius
+          );
+          if (inDistort) {
+            p.chronoDistortKills = (p.chronoDistortKills ?? 0) + 1;
+            for (const k of Object.keys(w.activeTimers) as ActiveSkillId[]) {
+              w.activeTimers[k] = Math.max(0, w.activeTimers[k] - 0.3);
+            }
+            checkEvolution(p);
+          }
+        }
+        // Majin Slime: Biotic Absorption (+1 stack per kill, pink energy orb pulled into body)
+        if (p.slimeId === 'majin') {
+          const prevStacks = p.absorptionStacks ?? 0;
+          const nextStacks = prevStacks + 1;
+          p.absorptionStacks = nextStacks;
+          if (w.majinOrbs.length < 28) {
+            w.majinOrbs.push({ x: enemy.x, y: enemy.y, life: 0.55 });
+          }
+          if (prevStacks < 100 && nextStacks >= 100) {
+            p.maxHp += 40;
+            p.hp = Math.min(p.maxHp, p.hp + 40);
+            addFloatingText(p.x, p.y - 44, '흡수 100! 크기 1.25x · HP+40', '#f472b6', 1.25);
+            soundEngine.playEvolution();
+          } else if (prevStacks < 300 && nextStacks >= 300) {
+            addFloatingText(p.x, p.y - 44, '흡수 300! 크기 1.55x · 충격파 각성!', '#f472b6', 1.3);
+            soundEngine.playEvolution();
+          } else if (prevStacks < 600 && nextStacks >= 600) {
+            p.maxHp += 80;
+            p.hp = Math.min(p.maxHp, p.hp + 80);
+            addFloatingText(p.x, p.y - 44, '흡수 600! 크기 1.85x · HP+120', '#ec4899', 1.35);
+            soundEngine.playEvolution();
+          }
+          checkEvolution(p);
+        }
         // White flash + pixel fragment explosion on death!
         spawnParticles(enemy.x, enemy.y, '#ffffff', enemy.isBoss ? 18 : 5, enemy.isBoss ? 260 : 125, enemy.isBoss ? 6 : 4);
         spawnParticles(enemy.x, enemy.y, enemy.isBoss ? '#fbbf24' : enemy.isSpirit ? '#38bdf8' : '#fb7185', enemy.isBoss ? 30 : 9, enemy.isBoss ? 240 : 145, enemy.isBoss ? 6 : 4);
@@ -1460,7 +1499,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const sp = getAbsorptionSpongeStats(spongeLv);
           if (p.spongeKillCounter >= sp.reqKills) {
             p.spongeKillCounter = 0;
-            const healAmt = Math.max(2, Math.round(p.maxHp * sp.healPct));
+            const rawHeal = Math.max(2, Math.round(p.maxHp * sp.healPct));
+            const healAmt = p.slimeId === 'vampire' ? Math.max(1, Math.round(rawHeal * 0.3)) : rawHeal;
             p.hp = Math.min(p.maxHp, p.hp + healAmt);
             addFloatingText(p.x, p.y - 30, `+${healAmt} HP`, '#4ade80', 1.0);
             if (sp.boostSec > 0) {
@@ -1647,14 +1687,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const w = worldRef.current;
       if (!w) return;
       const p = w.player;
-      if (
-        p.isGhost ||
-        p.invulnTimer > 0 ||
-        p.barrierTimer > 0 ||
-        levelUpModalOpenRef.current ||
-        pausedByModalRef.current ||
-        gameOverRef.current
-      ) {
+      if (p.isGhost || p.invulnTimer > 0 || p.barrierTimer > 0 || pausedByModalRef.current || gameOverRef.current) {
         return;
       }
 
@@ -1753,18 +1786,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       addFloatingText(p.x, p.y - 26, `-${finalAmount}`, '#ef4444', 1.1);
 
       if (p.hp <= 0) {
-        if (mode !== 'solo' && Array.from(w.remotePlayers.values()).some((rp) => !rp.isGhost && rp.hp > 0)) {
+        if (mode !== 'solo' && Array.from(w.remotePlayers.values()).some((rp) => !rp.isGhost)) {
           p.isGhost = true;
           p.reviveProgress = 0;
-          addFloatingText(
-            p.x,
-            p.y - 34,
-            w.revivesRemaining > 0
-              ? `유령화! 동료가 가까이 오면 부활 (${w.revivesRemaining}/${MAX_REVIVE_CHARGES})`
-              : '부활 기회 소진 · 관전 모드',
-            '#e2e8f0',
-            1.1
-          );
+          addFloatingText(p.x, p.y - 34, '유령화! 동료가 가까이 오면 부활', '#e2e8f0', 1.1);
         } else {
           finishStage(false);
         }
@@ -1782,8 +1807,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     bossHazardsRef.current = [];
     enemyZonesRef.current = [];
     playerDebuffRef.current = { slowTimer: 0, rootTimer: 0, stunTimer: 0 };
-    claimedDropIdsRef.current.clear();
-    reviveAccumRef.current.clear();
     setRerollsLeft(5);
     setSkipsLeft(2);
 
@@ -1842,11 +1865,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       bossSummoned: false,
       bossDefeated: false,
       bossId: null,
+      bossSpawnTime: null,
+      usedHealingSkillThisRun: false,
+      vampireHealBucket: 0,
+      thunderCastCount: 0,
+      majinOrbs: [],
       altar: { x: altarX, y: altarY, charge: 0 },
       chests: initialChests,
       chestsOpened: 0,
       magnets: initialMagnets,
-      revivesRemaining: MAX_REVIVE_CHARGES,
       slimeTrail: [],
       screenShake: 0,
       snapshotTimer: 0,
@@ -1898,7 +1925,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         runGold: 0,
         invulnTimer: 0.6,
         barrierTimer: 0,
-        barrierRadius: REPULSION_BARRIER_RADIUS,
+        barrierRadius: 120,
         evoStage: 1,
         evoProgress: 0,
         hitFlash: 0,
@@ -1925,6 +1952,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         rockBlasts: 0,
         mirrorReflections: 0,
         wraithsRaised: 0,
+        vampireLifesteal: 0,
+        ninjaCrits: 0,
+        thunderShocks: 0,
+        chronoDistortKills: 0,
+        absorptionStacks: 0,
         wobblePhase: 0,
       },
       remotePlayer: null,
@@ -1958,37 +1990,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (msg.mark) target.marked = true;
           if (target.hp <= 0) {
             w.enemies = w.enemies.filter((e) => e.id !== target.id);
-            w.pickups.push({
-              id: nextIdRef.current++,
-              kind: 'xp',
-              x: target.x + (Math.random() - 0.5) * 14,
-              y: target.y + (Math.random() - 0.5) * 14,
-              value: target.xp,
-              life: 25,
-              bobPhase: Math.random() * 6,
-            });
-            if (w.time < 360 && (target.isBoss || Math.random() < 0.55) && target.gold > 0) {
-              w.pickups.push({
-                id: nextIdRef.current++,
-                kind: target.isBoss ? 'bigGold' : 'gold',
-                x: target.x + (Math.random() - 0.5) * 18,
-                y: target.y + (Math.random() - 0.5) * 18,
-                value: target.gold,
-                life: 25,
-                bobPhase: Math.random() * 6,
-              });
-            }
-            if ((difficulty === 'EASY' || difficulty === 'NORMAL') && Math.random() < 0.045) {
-              w.pickups.push({
-                id: nextIdRef.current++,
-                kind: 'heal',
-                x: target.x,
-                y: target.y,
-                value: 20,
-                life: 25,
-                bobPhase: 0,
-              });
-            }
+            w.pickups.push({ id: nextIdRef.current++, kind: 'xp', x: target.x, y: target.y, value: target.xp, life: 25, bobPhase: 0 });
             if (target.isBoss) finishStage(true);
           }
         }
@@ -2028,57 +2030,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         w.chestBanner = `⚠️ ${msg.nickname}님이 보물상자를 열어 난이도가 5% 상승했습니다! (누적 +${pct}%)`;
         w.chestBannerTimer = 4.2;
         soundEngine.playLevelUp();
-      } else if (msg.type === 'collect_drop' && mode === 'host') {
-        const idx = w.pickups.findIndex((pk) => pk.id === msg.dropId);
-        if (idx !== -1) {
-          const pk = w.pickups[idx];
-          w.pickups.splice(idx, 1);
-          coopPeer.send({
-            type: 'drop_claimed',
-            dropId: pk.id,
-            collectorId: msg.collectorId,
-            kind: pk.kind,
-            value: pk.value,
-          });
-        }
-      } else if (msg.type === 'drop_claimed' && mode === 'guest') {
-        const dropKey = String(msg.dropId);
-        const alreadyClaimed = claimedDropIdsRef.current.has(dropKey);
-        claimedDropIdsRef.current.add(dropKey);
-        w.pickups = w.pickups.filter((pk) => pk.id !== msg.dropId);
-        if (!alreadyClaimed && msg.collectorId === w.player.id) {
-          const p = w.player;
-          const mods = getPlayerMods(p);
-          if (msg.kind === 'xp') {
-            p.xp += Math.round(msg.value * mods.xpMult);
-            soundEngine.playXp();
-            if (p.xp >= p.xpToNext && !levelUpModalOpenRef.current) {
-              p.xp -= p.xpToNext;
-              p.level += 1;
-              p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
-              openLevelUpModal(p);
-            }
-          } else if (msg.kind === 'gold' || msg.kind === 'bigGold') {
-            if (w.time < 360) {
-              const gained = Math.round(msg.value * mods.goldMult);
-              p.runGold += gained;
-              soundEngine.playCoin();
-              addFloatingText(p.x, p.y - 22, `+${gained}G`, '#fbbf24', 0.9);
-              if (p.slimeId === 'goblin') checkEvolution(p);
-            }
-          } else if (msg.kind === 'heal') {
-            p.hp = Math.min(p.maxHp, p.hp + msg.value);
-            addFloatingText(p.x, p.y - 22, `+${msg.value} HP`, '#4ade80', 1.0);
-            soundEngine.playCoin();
-          }
-        }
       } else if (msg.type === 'world_snap' && mode === 'guest') {
         w.time = msg.time;
         w.bossSummoned = msg.bossSummoned;
         w.wraithSwarm = msg.wraithSwarm;
-        if (msg.revivesRemaining !== undefined) {
-          w.revivesRemaining = msg.revivesRemaining;
-        }
         if (msg.altarX !== undefined && msg.altarY !== undefined) {
           w.altar.x = msg.altarX;
           w.altar.y = msg.altarY;
@@ -2086,54 +2041,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         if (msg.chests) w.chests = msg.chests;
         if (msg.chestsOpened !== undefined) w.chestsOpened = msg.chestsOpened;
-        if (msg.magnets) {
-          const prevMagById = new Map(w.magnets.map((m) => [m.id, m]));
-          w.magnets = msg.magnets.map((m) => ({
-            ...m,
-            collected: m.collected || Boolean(prevMagById.get(m.id)?.collected),
-          }));
-        }
-        if (msg.drops) {
-          const mods = getPlayerMods(w.player);
-          const localById = new Map(w.pickups.map((pk) => [pk.id, pk]));
-          w.pickups = msg.drops
-            .filter((d) => !claimedDropIdsRef.current.has(String(d.id)))
-            .map((d) => {
-              const existing = localById.get(d.id);
-              if (existing) {
-                const isLocalMagnetized = d.m === 1 || Boolean(existing.isMagnetized);
-                const distToLocal = Math.hypot(w.player.x - existing.x, w.player.y - existing.y);
-                const isLocalPulling =
-                  !w.player.isGhost && (isLocalMagnetized || distToLocal <= mods.pickupRadius + 16);
-                if (isLocalPulling) {
-                  // Never snap magnetized/pulling drops back to stale Host coordinates
-                  return {
-                    ...existing,
-                    value: d.v,
-                    isMagnetized: isLocalMagnetized,
-                  };
-                }
-                const snapDist = Math.hypot(d.x - existing.x, d.y - existing.y);
-                return {
-                  ...existing,
-                  x: snapDist > 400 ? d.x : existing.x + (d.x - existing.x) * 0.4,
-                  y: snapDist > 400 ? d.y : existing.y + (d.y - existing.y) * 0.4,
-                  value: d.v,
-                  isMagnetized: isLocalMagnetized,
-                };
-              }
-              return {
-                id: d.id,
-                kind: d.k,
-                x: d.x,
-                y: d.y,
-                value: d.v,
-                life: 25,
-                bobPhase: d.id % 6,
-                isMagnetized: d.m === 1,
-              };
-            });
-        }
+        if (msg.magnets) w.magnets = msg.magnets;
         if (msg.players && Array.isArray(msg.players)) {
           const nextMap = new Map<string, RemotePlayerState>();
           for (const pl of msg.players) {
@@ -2176,70 +2084,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           bossPatternTimer: 99,
           bossPhase: 0,
         }));
-      } else if (msg.type === 'revive_tick' && mode === 'host') {
-        if (w.revivesRemaining <= 0) return;
-        const targetId = msg.targetId;
-        const isHostTarget = targetId === w.player.id;
-        const rpTarget = !isHostTarget ? w.remotePlayers.get(targetId) : undefined;
-        const targetDowned = isHostTarget
-          ? w.player.isGhost
-          : Boolean(rpTarget && (rpTarget.isGhost || rpTarget.hp <= 0));
-        if (!targetDowned) return;
-        const nextProg = (reviveAccumRef.current.get(targetId) ?? 0) + msg.dt;
-        reviveAccumRef.current.set(targetId, nextProg);
-        if (isHostTarget) w.player.reviveProgress = nextProg;
-        if (rpTarget) rpTarget.reviveProgress = nextProg;
-        if (nextProg >= 2.0) {
-          reviveAccumRef.current.delete(targetId);
-          w.revivesRemaining = Math.max(0, w.revivesRemaining - 1);
-          const revNick = msg.reviverNickname || '동료';
-          if (isHostTarget) {
+      } else if (msg.type === 'revive_tick') {
+        if (w.player.isGhost && msg.targetId === w.player.id) {
+          w.player.reviveProgress += msg.dt;
+          if (w.player.reviveProgress >= 2.0) {
             w.player.isGhost = false;
             w.player.reviveProgress = 0;
-            w.player.hp = Math.round(w.player.maxHp * 0.5);
-            w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
+            w.player.hp = Math.round(w.player.maxHp * 0.6);
             activateRepulsionBarrier();
-            w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
-          } else if (rpTarget) {
-            rpTarget.isGhost = false;
-            rpTarget.reviveProgress = 0;
-            rpTarget.hp = Math.round(rpTarget.maxHp * 0.5);
+            addFloatingText(w.player.x, w.player.y - 30, '부활 완료!', '#4ade80', 1.25);
           }
-          const banner = `💖 ${revNick}님이 동료를 부활시켰습니다! (남은 부활: ${w.revivesRemaining}/${MAX_REVIVE_CHARGES})`;
-          w.chestBanner = banner;
-          w.chestBannerTimer = 4.2;
-          soundEngine.playEvolution();
-          addFloatingText(w.player.x, w.player.y - 34, isHostTarget ? '부활 완료!' : banner, '#4ade80', 1.15);
-          coopPeer.send({
-            type: 'revive_complete',
-            targetId,
-            reviverNickname: revNick,
-            revivesRemaining: w.revivesRemaining,
-          });
         }
-      } else if (msg.type === 'revive_complete' && mode === 'guest') {
-        w.revivesRemaining = msg.revivesRemaining;
-        reviveAccumRef.current.delete(msg.targetId);
-        const banner = `💖 ${msg.reviverNickname}님이 동료를 부활시켰습니다! (남은 부활: ${msg.revivesRemaining}/${MAX_REVIVE_CHARGES})`;
-        w.chestBanner = banner;
-        w.chestBannerTimer = 4.2;
-        soundEngine.playEvolution();
-        if (msg.targetId === w.player.id) {
-          w.player.isGhost = false;
-          w.player.reviveProgress = 0;
-          w.player.hp = Math.round(w.player.maxHp * 0.5);
-          w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
-          activateRepulsionBarrier();
-          w.player.invulnTimer = Math.max(w.player.invulnTimer, 1.5);
-          addFloatingText(w.player.x, w.player.y - 30, '부활 완료! (50% HP)', '#4ade80', 1.25);
-        }
-      } else if (msg.type === 'RETURN_TO_LOBBY_KEEP_PARTY') {
-        soundEngine.playClick();
-        onExitToLobby('파티를 유지한 채 모두 로비로 이동했습니다! (준비 상태를 다시 확인하세요)');
-      } else if (msg.type === 'disband_room') {
-        soundEngine.playPlayerHurt();
-        coopPeer.disconnect();
-        onExitToLobby('방장이 파티를 해산하여 모두 로비로 이동했습니다.');
       } else if (msg.type === 'stage_end' && mode === 'guest') {
         finishStage(msg.victory);
       }
@@ -2248,7 +2103,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
-      if (k === 'm' && !e.repeat && !pausedByModalRef.current && !levelUpModalOpenRef.current && !gameOverRef.current) {
+      if (k === 'm' && !e.repeat && !pausedByModalRef.current && !gameOverRef.current) {
         mapOpenRef.current = !mapOpenRef.current;
         setShowMap(mapOpenRef.current);
         return;
@@ -2682,7 +2537,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
           if (hitCount >= 3) {
-            const healAmt = getHealingRingHeal(lv);
+            const rawHeal = getHealingRingHeal(lv);
+            const healAmt = p.slimeId === 'vampire' ? Math.max(1, Math.round(rawHeal * 0.3)) : rawHeal;
             p.hp = Math.min(p.maxHp, p.hp + healAmt);
             addFloatingText(p.x, p.y - 30, `+${healAmt} HP (${hitCount}적중)`, '#fde047', 1.05);
             soundEngine.playCoin();
@@ -2896,15 +2752,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         const mods = getPlayerMods(p);
 
-        // Movement (WASD / Arrow Keys ONLY — held still while selecting a Level-Up card inside the 150px shield)
+        // Movement (WASD / Arrow Keys ONLY — no attack button, no dash button!)
         let ix = 0;
         let iy = 0;
-        if (!levelUpModalOpenRef.current) {
-          if (keysRef.current.has('w') || keysRef.current.has('arrowup')) iy -= 1;
-          if (keysRef.current.has('s') || keysRef.current.has('arrowdown')) iy += 1;
-          if (keysRef.current.has('a') || keysRef.current.has('arrowleft')) ix -= 1;
-          if (keysRef.current.has('d') || keysRef.current.has('arrowright')) ix += 1;
-        }
+        if (keysRef.current.has('w') || keysRef.current.has('arrowup')) iy -= 1;
+        if (keysRef.current.has('s') || keysRef.current.has('arrowdown')) iy += 1;
+        if (keysRef.current.has('a') || keysRef.current.has('arrowleft')) ix -= 1;
+        if (keysRef.current.has('d') || keysRef.current.has('arrowright')) ix += 1;
         isCurrentlyMoving = ix !== 0 || iy !== 0;
         if (isCurrentlyMoving) {
           const len = Math.hypot(ix, iy);
@@ -2959,30 +2813,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const landingIdx = Math.floor(w.time * 2.6 - 0.78);
           if (landingIdx !== w.lastHopLandingIdx) {
             w.lastHopLandingIdx = landingIdx;
-            if (!lowSpecModeRef.current) {
-              w.slimeTrail.push({
-                x: p.x - ix * 4 + (Math.random() - 0.5) * 4,
-                y: p.y + 15,
-                life: 0.75,
-                maxLife: 0.75,
-                radius: 9 + Math.random() * 3,
-              });
-              if (w.slimeTrail.length > 44) w.slimeTrail.shift();
+            w.slimeTrail.push({
+              x: p.x - ix * 4 + (Math.random() - 0.5) * 4,
+              y: p.y + 15,
+              life: 0.75,
+              maxLife: 0.75,
+              radius: 9 + Math.random() * 3,
+            });
+            if (w.slimeTrail.length > 44) w.slimeTrail.shift();
 
-              for (const side of [-1, 1]) {
-                if (w.particles.length >= 320) break;
-                w.particles.push({
-                  x: p.x + side * 12,
-                  y: p.y + 13,
-                  vx: side * (46 + Math.random() * 28) - ix * 12,
-                  vy: -56 - Math.random() * 26,
-                  size: 4,
-                  color: Math.random() < 0.55 ? slimeDef.bodyLight : slimeDef.bodyColor,
-                  life: 0.3,
-                  maxLife: 0.3,
-                  gravity: 270,
-                });
-              }
+            for (const side of [-1, 1]) {
+              w.particles.push({
+                x: p.x + side * 12,
+                y: p.y + 13,
+                vx: side * (46 + Math.random() * 28) - ix * 12,
+                vy: -56 - Math.random() * 26,
+                size: 4,
+                color: Math.random() < 0.55 ? slimeDef.bodyLight : slimeDef.bodyColor,
+                life: 0.3,
+                maxLife: 0.3,
+                gravity: 270,
+              });
             }
             soundEngine.playSlimeHop();
           }
@@ -3140,87 +2991,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Active 150px Blue Repulsion Shield while Level-Up Modal is open OR for 0.4s after closing
-        const shieldActive = levelUpModalOpenRef.current || p.barrierTimer > 0;
-        if (shieldActive) {
-          const shieldR = REPULSION_BARRIER_RADIUS;
-          p.barrierRadius = shieldR;
-          if (levelUpModalOpenRef.current) {
-            p.invulnTimer = Math.max(p.invulnTimer, 0.45);
-          }
+        if (p.barrierTimer > 0) {
           for (const e of w.enemies) {
-            const dx = e.x - p.x;
-            const dy = e.y - p.y;
-            const d = Math.hypot(dx, dy);
-            const minDist = shieldR + e.radius;
-            if (d < minDist) {
-              const nx = d > 0.001 ? dx / d : Math.cos(e.id * 1.618);
-              const ny = d > 0.001 ? dy / d : Math.sin(e.id * 1.618);
-              const overlap = minDist - d;
-              const pushStep = Math.max(overlap * 0.35, Math.min(overlap, 420 * dt));
-              const targetDist = Math.min(minDist, d + pushStep);
-              e.x = p.x + nx * targetDist;
-              e.y = p.y + ny * targetDist;
-              // Strip inward velocity component so monsters glide cleanly along the perimeter
-              const vn = e.vx * nx + e.vy * ny;
-              if (vn < 0) {
-                e.vx -= vn * nx;
-                e.vy -= vn * ny;
-              }
-            }
-          }
-          for (let pi = w.projectiles.length - 1; pi >= 0; pi--) {
-            const pr = w.projectiles[pi];
-            if (!pr.fromEnemy) continue;
-            if (Math.hypot(pr.x - p.x, pr.y - p.y) <= shieldR + pr.radius) {
-              spawnParticles(pr.x, pr.y, '#7dd3fc', 5, 110, 3);
-              w.evadedCountRun++;
-              w.projectiles.splice(pi, 1);
+            const d = Math.hypot(e.x - p.x, e.y - p.y) || 1;
+            if (d < 120 + e.radius) {
+              e.x = p.x + ((e.x - p.x) / d) * (124 + e.radius);
+              e.y = p.y + ((e.y - p.y) / d) * (124 + e.radius);
             }
           }
         }
 
-        if (mode !== 'solo') {
-          const myMember = coopPeer.getMemberById(p.id);
-          const myNick = myMember?.nickname ?? coopPeer.getStatus().myNickname ?? (mode === 'host' ? '방장' : '동료');
-          if (!p.isGhost && p.hp > 0 && w.revivesRemaining > 0) {
-            w.remotePlayers.forEach((rp) => {
-              if ((rp.isGhost || rp.hp <= 0) && Math.hypot(rp.x - p.x, rp.y - p.y) <= 70) {
-                if (mode === 'host') {
-                  const nextProg = (reviveAccumRef.current.get(rp.id) ?? 0) + dt;
-                  reviveAccumRef.current.set(rp.id, nextProg);
-                  rp.reviveProgress = nextProg;
-                  if (nextProg >= 2.0) {
-                    reviveAccumRef.current.delete(rp.id);
-                    w.revivesRemaining = Math.max(0, w.revivesRemaining - 1);
-                    rp.isGhost = false;
-                    rp.reviveProgress = 0;
-                    rp.hp = Math.round(rp.maxHp * 0.5);
-                    const banner = `💖 ${myNick}님이 동료를 부활시켰습니다! (남은 부활: ${w.revivesRemaining}/${MAX_REVIVE_CHARGES})`;
-                    w.chestBanner = banner;
-                    w.chestBannerTimer = 4.2;
-                    soundEngine.playEvolution();
-                    addFloatingText(rp.x, rp.y - 30, '부활 완료!', '#4ade80', 1.2);
-                    coopPeer.send({
-                      type: 'revive_complete',
-                      targetId: rp.id,
-                      reviverNickname: myNick,
-                      revivesRemaining: w.revivesRemaining,
-                    });
-                  }
-                } else {
-                  coopPeer.send({ type: 'revive_tick', targetId: rp.id, dt, reviverNickname: myNick });
-                }
-              }
-            });
-          }
-          // Host checks if ALL players are downed simultaneously -> Game Over
-          if (mode === 'host' && (p.isGhost || p.hp <= 0) && w.remotePlayers.size > 0) {
-            const anyAlive = Array.from(w.remotePlayers.values()).some((rp) => !rp.isGhost && rp.hp > 0);
-            if (!anyAlive && !gameOverRef.current) {
-              finishStage(false);
+        if (mode !== 'solo' && !p.isGhost) {
+          w.remotePlayers.forEach((rp) => {
+            if (rp.isGhost && Math.hypot(rp.x - p.x, rp.y - p.y) <= 70) {
+              coopPeer.send({ type: 'revive_tick', targetId: rp.id, dt });
             }
-          }
+          });
         }
 
         // 4-Phase Enemy Spawn Curve
@@ -3246,51 +3032,60 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
 
           w.spawnTimer -= dt;
-          const baseCap = w.time >= 300 ? 120 : w.time >= 180 ? 90 : 65;
-          const cap = Math.min(200, Math.round(baseCap * partyScale.spawnCountMult));
-          if (w.spawnTimer <= 0 && w.enemies.length < cap) {
+          // Build living players list so EVERY living player receives a full independent wave
+          const livingPlayers: Array<{ id: string; x: number; y: number }> = [];
+          if (!p.isGhost && p.hp > 0) {
+            livingPlayers.push({ id: p.id, x: p.x, y: p.y });
+          }
+          w.remotePlayers.forEach((rp) => {
+            if (!rp.isGhost && rp.hp > 0) {
+              livingPlayers.push({ id: rp.id, x: rp.x, y: rp.y });
+            }
+          });
+          const capBase = w.time >= 300 ? 120 : w.time >= 180 ? 90 : 65;
+          const cap = capBase * Math.max(1, livingPlayers.length);
+          if (w.spawnTimer <= 0 && livingPlayers.length > 0 && w.enemies.length < cap) {
             const meleePool = stage.enemies.filter((e) => !e.ranged);
             const safeMeleePool = meleePool.length > 0 ? meleePool : stage.enemies;
 
             if (w.time < 60) {
               w.spawnTimer = 1.6 / diff.spawnRateMult;
-              const pack = Math.max(
-                1,
-                Math.round((2 + Math.floor(Math.random() * 2)) * partyScale.spawnCountMult)
-              );
-              for (let i = 0; i < pack; i++) {
-                const spec = safeMeleePool[Math.floor(Math.random() * safeMeleePool.length)];
-                spawnEnemyFromSpec(spec, false, false, undefined, false);
+              const baseWaveCount = 2 + Math.floor(Math.random() * 2);
+              for (const lp of livingPlayers) {
+                for (let i = 0; i < baseWaveCount; i++) {
+                  const spec = safeMeleePool[Math.floor(Math.random() * safeMeleePool.length)];
+                  spawnEnemyFromSpec(spec, false, false, undefined, false, undefined, lp.id, lp);
+                }
               }
             } else if (w.time < 180) {
               w.spawnTimer = 1.1 / diff.spawnRateMult;
-              const pack = Math.max(
-                1,
-                Math.round((4 + Math.floor(Math.random() * 3)) * partyScale.spawnCountMult)
-              );
-              for (let i = 0; i < pack; i++) {
-                const spec = stage.enemies[Math.floor(Math.random() * stage.enemies.length)];
-                spawnEnemyFromSpec(spec, false, false, undefined, false);
+              const baseWaveCount = 4 + Math.floor(Math.random() * 3);
+              for (const lp of livingPlayers) {
+                for (let i = 0; i < baseWaveCount; i++) {
+                  const spec = stage.enemies[Math.floor(Math.random() * stage.enemies.length)];
+                  spawnEnemyFromSpec(spec, false, false, undefined, false, undefined, lp.id, lp);
+                }
               }
             } else if (w.time < 300) {
               w.spawnTimer = 0.7 / diff.spawnRateMult;
-              const pack = Math.max(
-                1,
-                Math.round((7 + Math.floor(Math.random() * 4)) * partyScale.spawnCountMult)
-              );
-              for (let i = 0; i < pack; i++) {
-                const isSpectral = Math.random() < 0.35;
-                const spec = isSpectral
-                  ? FALLEN_KNIGHT_SPIRIT
-                  : stage.enemies[Math.floor(Math.random() * stage.enemies.length)];
-                spawnEnemyFromSpec(spec, false, isSpectral, undefined, true);
+              const baseWaveCount = 7 + Math.floor(Math.random() * 4);
+              for (const lp of livingPlayers) {
+                for (let i = 0; i < baseWaveCount; i++) {
+                  const isSpectral = Math.random() < 0.35;
+                  const spec = isSpectral
+                    ? FALLEN_KNIGHT_SPIRIT
+                    : stage.enemies[Math.floor(Math.random() * stage.enemies.length)];
+                  spawnEnemyFromSpec(spec, false, isSpectral, undefined, true, undefined, lp.id, lp);
+                }
               }
             } else {
               const extraMin = Math.max(0, Math.floor((w.time - 300) / 60));
               w.spawnTimer = Math.max(0.2, 0.45 - extraMin * 0.04);
-              const pack = Math.max(1, Math.round(14 * partyScale.spawnCountMult));
-              for (let i = 0; i < pack; i++) {
-                spawnEnemyFromSpec(FALLEN_KNIGHT_SPIRIT, false, true, undefined, false);
+              const baseWaveCount = 14;
+              for (const lp of livingPlayers) {
+                for (let i = 0; i < baseWaveCount; i++) {
+                  spawnEnemyFromSpec(FALLEN_KNIGHT_SPIRIT, false, true, undefined, false, undefined, lp.id, lp);
+                }
               }
             }
           }
@@ -3732,6 +3527,231 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
           }
+
+          // Decay vampire lifesteal cap bucket (max 5% Max HP/s)
+          if (w.vampireHealBucket > 0) {
+            w.vampireHealBucket = Math.max(0, w.vampireHealBucket - p.maxHp * 0.05 * dt);
+          }
+
+          // 9. 뱀파이어 슬라임: homing blood bats + 6% lifesteal (capped at 5% Max HP/s)
+          if (p.slimeId === 'vampire' && w.sigTimer <= 0) {
+            const targets = findNearestEnemies(p.x, p.y, 1, 680);
+            if (targets.length > 0) {
+              w.sigTimer = 1.1 * sigCdMult * mods.cdMult;
+              const baseCount = Math.min(5, 2 + Math.floor((sigLv - 1) / 3));
+              const totalBats = p.evoStage === 3 ? baseCount * 2 : baseCount;
+              const baseAng = Math.atan2(targets[0].y - p.y, targets[0].x - p.x);
+              for (let i = 0; i < totalBats; i++) {
+                const sp = (i - (totalBats - 1) / 2) * 0.22;
+                w.projectiles.push({
+                  id: nextIdRef.current++,
+                  kind: 'bloodBat',
+                  fromEnemy: false,
+                  x: p.x,
+                  y: p.y - 6,
+                  vx: Math.cos(baseAng + sp) * 320,
+                  vy: Math.sin(baseAng + sp) * 320,
+                  radius: 8,
+                  damage: Math.round((p.evoStage >= 2 ? 20 : 16) * sigDmgMult),
+                  pierce: 1,
+                  hitIds: [],
+                  life: 1.9,
+                  maxLife: 1.9,
+                  color: '#f43f5e',
+                  homing: true,
+                  targetId: targets[0].id,
+                });
+              }
+              soundEngine.playNecroSkull();
+            } else w.sigTimer = 0.2;
+          }
+
+          // 10. 닌자 슬라임: piercing steel shurikens + Stage 3 twin shadow clones
+          if (p.slimeId === 'ninja' && w.sigTimer <= 0) {
+            const targets = findNearestEnemies(p.x, p.y, 1, 680);
+            if (targets.length > 0) {
+              w.sigTimer = 0.65 * sigCdMult * mods.cdMult;
+              const cnt = Math.min(6, 3 + Math.floor((sigLv - 1) / 3));
+              const baseAng = Math.atan2(targets[0].y - p.y, targets[0].x - p.x);
+              const origins: Array<{ x: number; y: number }> = [{ x: p.x, y: p.y - 4 }];
+              if (p.evoStage === 3) {
+                origins.push({ x: p.x - 28, y: p.y - 10 }, { x: p.x + 28, y: p.y - 10 });
+              }
+              for (const org of origins) {
+                for (let i = 0; i < cnt; i++) {
+                  const sp = (i - (cnt - 1) / 2) * 0.14;
+                  w.projectiles.push({
+                    id: nextIdRef.current++,
+                    kind: 'shuriken',
+                    fromEnemy: false,
+                    x: org.x,
+                    y: org.y,
+                    vx: Math.cos(baseAng + sp) * 520,
+                    vy: Math.sin(baseAng + sp) * 520,
+                    radius: 7,
+                    damage: Math.round((p.evoStage >= 2 ? 15 : 12) * sigDmgMult),
+                    pierce: p.evoStage >= 2 ? 4 : 3,
+                    hitIds: [],
+                    life: 1.0,
+                    maxLife: 1.0,
+                    color: '#e2e8f0',
+                  });
+                }
+              }
+              soundEngine.playGoblinDagger();
+            } else w.sigTimer = 0.2;
+          }
+
+          // 11. 천둥 슬라임: ball lightning + every 5th (Stage 3: 3rd) cast triggers chain lightning
+          if (p.slimeId === 'thunder' && w.sigTimer <= 0) {
+            const targets = findNearestEnemies(p.x, p.y, 1, 700);
+            if (targets.length > 0) {
+              w.sigTimer = 2.0 * sigCdMult * mods.cdMult;
+              w.thunderCastCount += 1;
+              const ang = Math.atan2(targets[0].y - p.y, targets[0].x - p.x);
+              w.projectiles.push({
+                id: nextIdRef.current++,
+                kind: 'ballLightning',
+                fromEnemy: false,
+                x: p.x,
+                y: p.y - 6,
+                vx: Math.cos(ang) * 210,
+                vy: Math.sin(ang) * 210,
+                radius: 16,
+                damage: Math.round((p.evoStage >= 2 ? 18 : 14) * sigDmgMult),
+                aoeRadius: 95,
+                pierce: 99,
+                hitIds: [],
+                life: 2.2,
+                maxLife: 2.2,
+                color: '#facc15',
+              });
+              const chainInterval = p.evoStage === 3 ? 3 : 5;
+              if (w.thunderCastCount % chainInterval === 0) {
+                const chainTargets = findNearestEnemies(p.x, p.y, 8, 760);
+                for (const ct of chainTargets) {
+                  damageEnemy(ct, Math.round(35 * sigDmgMult));
+                  ct.stunTimer = Math.max(ct.stunTimer, 0.5);
+                  spawnParticles(ct.x, ct.y, '#38bdf8', 6, 130, 3);
+                  p.thunderShocks = (p.thunderShocks ?? 0) + 1;
+                }
+                checkEvolution(p);
+                addFloatingText(p.x, p.y - 34, '⚡ 연쇄 번개!', '#fde047', 1.2);
+                soundEngine.playExplosion();
+              } else {
+                soundEngine.playJellyShot();
+              }
+            } else w.sigTimer = 0.2;
+          }
+
+          // 12. 시간 슬라임: time distortion field slowing enemies & projectiles by -60%
+          if (p.slimeId === 'chrono' && w.sigTimer <= 0) {
+            w.sigTimer = 3.5 * sigCdMult * mods.cdMult;
+            const fieldR = p.evoStage === 3 ? 250 : 180;
+            w.hazards.push({
+              id: nextIdRef.current++,
+              kind: 'chronoField',
+              x: p.x,
+              y: p.y,
+              radius: fieldR,
+              maxRadius: fieldR,
+              damage: Math.round((p.evoStage >= 2 ? 19 : 15) * sigDmgMult),
+              life: 2.5,
+              maxLife: 2.5,
+              tickTimer: 0.1,
+              slow: 0.6,
+              color: '#14b8a6',
+            });
+            if (p.evoStage === 3) {
+              for (const en of w.enemies) {
+                if (Math.hypot(en.x - p.x, en.y - p.y) <= fieldR + en.radius) {
+                  en.stunTimer = Math.max(en.stunTimer, 0.65);
+                }
+              }
+              addFloatingText(p.x, p.y - 36, '시공 정지!', '#fde047', 1.15);
+            }
+            spawnParticles(p.x, p.y, '#5eead4', 10, 140, 4);
+            soundEngine.playBarrier();
+          }
+
+          // 13. 마인부우 슬라임: 젤리 신축 펀치 (strictly single-target elastic pink jelly punch + 35px knockback + 300+ stack shockwave)
+          if (p.slimeId === 'majin' && w.sigTimer <= 0) {
+            const sigLv = p.signatureLevel;
+            const range = sigLv <= 10 ? 210 + (sigLv - 1) * 10 : 300;
+            const nearest = findNearestEnemies(p.x, p.y, 1, range)[0];
+            if (nearest) {
+              const cd =
+                sigLv <= 10
+                  ? 1.05 - (sigLv - 1) * ((1.05 - 0.65) / 9)
+                  : 0.65;
+              w.sigTimer = Math.max(0.28, cd * mods.cdMult);
+              const punchDmg =
+                sigLv <= 10
+                  ? Math.round(32 + (sigLv - 1) * ((95 - 32) / 9))
+                  : Math.round(95 * Math.pow(1.12, sigLv - 10));
+              const ang = Math.atan2(nearest.y - p.y, nearest.x - p.x);
+              const dist = Math.hypot(nearest.x - p.x, nearest.y - p.y);
+              const absStacks = p.absorptionStacks ?? 0;
+
+              // Visual elastic arm & oversized fist (+ Stage 3 pink afterimages)
+              w.hazards.push({
+                id: nextIdRef.current++,
+                kind: 'majinPunch',
+                x: p.x,
+                y: p.y - 4,
+                radius: 0,
+                maxRadius: dist,
+                damage: 0,
+                life: 0.24,
+                maxLife: 0.24,
+                tickTimer: 0,
+                slow: 0,
+                color: p.evoStage === 3 ? '#f9a8d4' : '#f472b6',
+                angle: ang,
+                width: absStacks >= 600 ? 22 : absStacks >= 300 ? 19 : absStacks >= 100 ? 16 : 14,
+              });
+              if (p.evoStage === 3) {
+                spawnParticles(nearest.x, nearest.y, '#fbcfe8', 8, 150, 5);
+                spawnParticles(p.x + Math.cos(ang) * dist * 0.5, p.y + Math.sin(ang) * dist * 0.5, '#f472b6', 5, 80, 5);
+              }
+
+              // Single-target damage + 35px knockback
+              damageEnemy(nearest, punchDmg);
+              const kbDist = nearest.isBoss ? 12 : 35;
+              nearest.x = Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, nearest.x + Math.cos(ang) * kbDist));
+              nearest.y = Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, nearest.y + Math.sin(ang) * kbDist));
+              soundEngine.playPunchImpact();
+              w.attackFlashTimer = 0.14;
+              if (saveRef.current.settings.screenShake) w.screenShake = Math.max(w.screenShake, 3);
+
+              // 300+ Absorption Stacks: emit 45px shockwave dealing 40% punch DMG!
+              if (absStacks >= 300) {
+                const swDmg = Math.round(punchDmg * 0.4);
+                w.hazards.push({
+                  id: nextIdRef.current++,
+                  kind: 'shockwave',
+                  x: nearest.x,
+                  y: nearest.y,
+                  radius: 10,
+                  maxRadius: 45,
+                  damage: 0,
+                  life: 0.26,
+                  maxLife: 0.26,
+                  tickTimer: 0,
+                  slow: 0,
+                  color: '#f472b6',
+                });
+                for (const other of w.enemies) {
+                  if (other.id === nearest.id || other.hp <= 0) continue;
+                  if (Math.hypot(other.x - nearest.x, other.y - nearest.y) <= 45 + other.radius) {
+                    damageEnemy(other, swDmg);
+                  }
+                }
+              }
+            } else {
+              w.sigTimer = 0.15;
+            }
+          }
         }
 
         // Common Active Skills (Lv.1 -> Lv.50 smart scaling + Twin Crystal!)
@@ -3918,19 +3938,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Build list of ALL living players (strictly excludes dead/ghost spectators!)
-        const livingPlayers: Array<{ x: number; y: number; isLocal: boolean }> = [];
-        if (!p.isGhost && p.hp > 0) {
-          livingPlayers.push({ x: p.x, y: p.y, isLocal: true });
-        }
-        if (mode !== 'solo') {
-          w.remotePlayers.forEach((rp) => {
-            if (!rp.isGhost && rp.hp > 0) {
-              livingPlayers.push({ x: rp.x, y: rp.y, isLocal: false });
-            }
-          });
-        }
-
         // Enemies + Boss 0.5s Red Weapon-Raise Telegraph!
         for (let i = w.enemies.length - 1; i >= 0; i--) {
           const e = w.enemies[i];
@@ -3961,24 +3968,56 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
           e.animPhase += dt;
 
-          // Default target fallback (unused when livingPlayers is empty)
-          let target = livingPlayers[0];
-          if (mode !== 'guest' && e.stunTimer <= 0 && livingPlayers.length > 0) {
-            let bestDistSq = (target.x - e.x) ** 2 + (target.y - e.y) ** 2;
-            for (let li = 1; li < livingPlayers.length; li++) {
-              const cand = livingPlayers[li];
-              const dSq = (cand.x - e.x) ** 2 + (cand.y - e.y) ** 2;
-              if (dSq < bestDistSq) {
-                bestDistSq = dSq;
-                target = cand;
+          if (mode !== 'guest' && e.stunTimer <= 0) {
+            // Blood Crystal heals active boss 40 HP/s while alive
+            if (e.type === 'bloodCrystal') {
+              const boss = w.enemies.find((b) => b.isBoss && b.hp > 0);
+              if (boss) {
+                boss.hp = Math.min(boss.maxHp, boss.hp + 40 * dt);
               }
             }
-            const dx = target.x - e.x;
-            const dy = target.y - e.y;
+
+            // Resolve living target player; reassign immediately if target died/ghosted
+            let tx = p.x;
+            let ty = p.y;
+            let validTarget = false;
+            if (e.targetPlayerId === p.id && !p.isGhost && p.hp > 0) {
+              validTarget = true;
+            } else if (e.targetPlayerId) {
+              const rp = w.remotePlayers.get(e.targetPlayerId);
+              if (rp && !rp.isGhost && rp.hp > 0) {
+                tx = rp.x;
+                ty = rp.y;
+                validTarget = true;
+              }
+            }
+            if (!validTarget) {
+              let bestDist = !p.isGhost && p.hp > 0 ? Math.hypot(p.x - e.x, p.y - e.y) : Infinity;
+              let bestId = !p.isGhost && p.hp > 0 ? p.id : '';
+              tx = p.x;
+              ty = p.y;
+              w.remotePlayers.forEach((rp) => {
+                if (rp.isGhost || rp.hp <= 0) return;
+                const rd = Math.hypot(rp.x - e.x, rp.y - e.y);
+                if (rd < bestDist) {
+                  bestDist = rd;
+                  bestId = rp.id;
+                  tx = rp.x;
+                  ty = rp.y;
+                }
+              });
+              if (bestId) e.targetPlayerId = bestId;
+            }
+
+            const dx = tx - e.x;
+            const dy = ty - e.y;
             const d = Math.hypot(dx, dy) || 1;
             const isRooted = Boolean(e.rootTimer && e.rootTimer > 0);
-            const slowMult = e.slowTimer > 0 ? 0.65 : 1;
-            const spd = isRooted ? 0 : e.speed * slowMult;
+            const inChrono = w.hazards.some(
+              (hz) => hz.kind === 'chronoField' && Math.hypot(e.x - hz.x, e.y - hz.y) <= hz.radius + e.radius
+            );
+            const slowMult = inChrono ? 0.4 : e.slowTimer > 0 ? 0.65 : 1;
+            const spd = isRooted || e.type === 'bloodCrystal' ? 0 : e.speed * slowMult;
             e.x = Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, e.x + (dx / d) * spd * dt + e.vx * dt));
             e.y = Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, e.y + (dy / d) * spd * dt + e.vy * dt));
             e.vx *= 0.88;
@@ -4009,9 +4048,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   slow: 0,
                   color: '#fb923c',
                 });
-                if (!p.isGhost && p.hp > 0 && Math.hypot(p.x - e.x, p.y - e.y) <= 65) {
-                  hurtPlayer(Math.round(e.damage * 1.1), e);
-                }
+                if (d <= 65) hurtPlayer(Math.round(e.damage * 1.1), e);
               } else if (e.type === 'magmaElemental' && e.specialTimer <= 0) {
                 e.specialTimer = 0.9;
                 enemyZonesRef.current.push({
@@ -4049,9 +4086,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   slow: 0,
                   color: '#c084fc',
                 });
-                if (!p.isGhost && p.hp > 0 && Math.hypot(p.x - e.x, p.y - e.y) <= 70) {
-                  hurtPlayer(Math.round(e.damage * 1.15), e);
-                }
+                if (Math.hypot(p.x - e.x, p.y - e.y) <= 70) hurtPlayer(Math.round(e.damage * 1.15), e);
               }
             }
 
@@ -4140,8 +4175,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'slamCircle',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(ca) * cd)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(ca) * cd)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(ca) * cd)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(ca) * cd)),
                           angle: 0,
                           radius: 85,
                           width: 0,
@@ -4205,8 +4240,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'pillarDrop',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(pa) * pr)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(pa) * pr)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(pa) * pr)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(pa) * pr)),
                           angle: 0,
                           radius: 56,
                           width: 0,
@@ -4290,8 +4325,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'lavaPillar',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(pa) * pr)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(pa) * pr)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(pa) * pr)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(pa) * pr)),
                           angle: 0,
                           radius: 65,
                           width: 0,
@@ -4336,8 +4371,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'boneHand',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(ang) * dist)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(ang) * dist)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(ang) * dist)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(ang) * dist)),
                           angle: 0,
                           radius: 52,
                           width: 0,
@@ -4420,8 +4455,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'riftSlash',
-                          x: target.x,
-                          y: target.y,
+                          x: p.x,
+                          y: p.y,
                           angle: ang,
                           radius: 210,
                           width: 32,
@@ -4480,6 +4515,226 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                       }
                       addFloatingText(e.x, e.y - e.radius - 20, '그림자 분신 2기!', '#fb7185', 1.2);
                     }
+                  } else if (e.type === 'bossClock') {
+                    // ── Stage 9 Boss: 거대 시계장치 파수꾼 크로노스 ──
+                    if (pattern === 0) {
+                      for (const ang of [baseAngle, baseAngle + Math.PI / 2]) {
+                        bossHazardsRef.current.push({
+                          id: nextIdRef.current++,
+                          kind: 'solarBeam',
+                          x: e.x,
+                          y: e.y,
+                          angle: ang,
+                          radius: 420,
+                          width: 28,
+                          timer: 0.7,
+                          maxTimer: 0.7,
+                          damage: 82,
+                          color: '#fde047',
+                          stageId,
+                        });
+                      }
+                      addFloatingText(e.x, e.y - e.radius - 20, '시계바늘 레이저!', '#fde047', 1.2);
+                    } else if (pattern === 1) {
+                      for (let k = 0; k < 8; k++) {
+                        const ang = baseAngle + (k * Math.PI * 2) / 8;
+                        w.projectiles.push({
+                          id: nextIdRef.current++,
+                          kind: 'sawblade',
+                          fromEnemy: true,
+                          x: e.x + Math.cos(ang) * 28,
+                          y: e.y + Math.sin(ang) * 28,
+                          vx: Math.cos(ang) * 320,
+                          vy: Math.sin(ang) * 320,
+                          radius: 10,
+                          damage: 68,
+                          pierce: 1,
+                          bouncesLeft: 1,
+                          hitIds: [],
+                          life: 3.2,
+                          maxLife: 3.2,
+                          color: '#fbbf24',
+                        });
+                      }
+                      addFloatingText(e.x, e.y - e.radius - 20, '8방향 톱니 버스트!', '#fde047', 1.15);
+                    } else {
+                      e.vx = Math.cos(baseAngle) * 440;
+                      e.vy = Math.sin(baseAngle) * 440;
+                      for (let k = 0; k < 3; k++) {
+                        enemyZonesRef.current.push({
+                          id: nextIdRef.current++,
+                          kind: 'lava',
+                          x: e.x + Math.cos(baseAngle) * (k * 65),
+                          y: e.y + Math.sin(baseAngle) * (k * 65),
+                          radius: 52,
+                          damage: 55,
+                          life: 3.0,
+                          maxLife: 3.0,
+                          tickTimer: 0.5,
+                          color: '#cbd5e1',
+                        });
+                      }
+                      addFloatingText(e.x, e.y - e.radius - 20, '증기 과부하 돌진!', '#e2e8f0', 1.15);
+                    }
+                  } else if (e.type === 'bossAbyss') {
+                    // ── Stage 10 Boss: 심해의 군주 레비아탄 ──
+                    if (pattern === 0) {
+                      bossHazardsRef.current.push({
+                        id: nextIdRef.current++,
+                        kind: 'solarBeam',
+                        x: e.x,
+                        y: e.y,
+                        angle: baseAngle,
+                        radius: 500,
+                        width: 110,
+                        timer: 0.7,
+                        maxTimer: 0.7,
+                        damage: 98,
+                        color: '#2dd4bf',
+                        stageId,
+                      });
+                      addFloatingText(e.x, e.y - e.radius - 20, '해일 쓸기!', '#5eead4', 1.2);
+                    } else if (pattern === 1) {
+                      enemyZonesRef.current.push({
+                        id: nextIdRef.current++,
+                        kind: 'lava',
+                        x: p.x,
+                        y: p.y,
+                        radius: 170,
+                        damage: 45,
+                        life: 2.2,
+                        maxLife: 2.2,
+                        tickTimer: 0.5,
+                        color: '#14b8a6',
+                      });
+                      addFloatingText(p.x, p.y - 36, '심해 소용돌이!', '#5eead4', 1.2);
+                    } else {
+                      for (let k = 0; k < 5; k++) {
+                        const tx = p.x + (Math.random() - 0.5) * 220;
+                        const ty = p.y + (Math.random() - 0.5) * 220;
+                        bossHazardsRef.current.push({
+                          id: nextIdRef.current++,
+                          kind: 'lightSpear',
+                          x: tx,
+                          y: ty,
+                          radius: 70,
+                          angle: 0,
+                          width: 0,
+                          timer: 0.6 + k * 0.14,
+                          maxTimer: 0.6 + k * 0.14,
+                          damage: 85,
+                          color: '#38bdf8',
+                          stageId,
+                        });
+                      }
+                      addFloatingText(p.x, p.y - 36, '심해 낙뢰 폭격!', '#7dd3fc', 1.15);
+                    }
+                  } else if (e.type === 'bossBlood') {
+                    // ── Stage 11 Boss: 진홍빛 밤의 여왕 카밀라 ──
+                    if (pattern === 0) {
+                      for (let k = 0; k < 3; k++) {
+                        const ang = baseAngle + (k - 1) * 0.35;
+                        bossHazardsRef.current.push({
+                          id: nextIdRef.current++,
+                          kind: 'dashLine',
+                          x: e.x,
+                          y: e.y,
+                          x2: e.x + Math.cos(ang) * 340,
+                          y2: e.y + Math.sin(ang) * 340,
+                          radius: 30,
+                          angle: ang,
+                          width: 48,
+                          timer: 0.5 + k * 0.12,
+                          maxTimer: 0.5 + k * 0.12,
+                          damage: 115,
+                          color: '#f43f5e',
+                          stageId,
+                        });
+                      }
+                      e.vx = Math.cos(baseAngle) * 460;
+                      e.vy = Math.sin(baseAngle) * 460;
+                      addFloatingText(e.x, e.y - e.radius - 20, '진홍 박쥐 회오리!', '#fda4af', 1.2);
+                    } else if (pattern === 1) {
+                      const bAng = baseAngle + (e.bossPhase % 2 === 0 ? 0 : Math.PI / 4);
+                      for (const ang of [bAng, bAng + Math.PI / 2]) {
+                        bossHazardsRef.current.push({
+                          id: nextIdRef.current++,
+                          kind: 'solarBeam',
+                          x: e.x,
+                          y: e.y,
+                          angle: ang,
+                          radius: 440,
+                          width: 32,
+                          timer: 0.6,
+                          maxTimer: 0.6,
+                          damage: 120,
+                          color: '#f43f5e',
+                          stageId,
+                        });
+                      }
+                      addFloatingText(e.x, e.y - e.radius - 20, '십자 핏빛 창!', '#fb7185', 1.2);
+                    } else {
+                      const existing = w.enemies.filter((en) => en.type === 'bloodCrystal').length;
+                      if (existing < 4) {
+                        for (let k = 0; k < 4 - existing; k++) {
+                          const sa = (k * Math.PI) / 2;
+                          spawnEnemyFromSpec(BLOOD_CRYSTAL_SPEC, false, false, undefined, false, {
+                            x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, e.x + Math.cos(sa) * 140)),
+                            y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, e.y + Math.sin(sa) * 140)),
+                          });
+                        }
+                      }
+                      addFloatingText(e.x, e.y - e.radius - 20, '혈월 결속 수정!', '#fda4af', 1.2);
+                    }
+                  } else if (e.type === 'bossAstra') {
+                    // ── Stage 12 FINAL Boss: 태초의 별빛 신 아스트라 ──
+                    if (pattern === 0) {
+                      for (let k = 0; k < 5; k++) {
+                        const ang = baseAngle + (k * Math.PI * 2) / 5;
+                        bossHazardsRef.current.push({
+                          id: nextIdRef.current++,
+                          kind: 'solarBeam',
+                          x: e.x,
+                          y: e.y,
+                          angle: ang,
+                          radius: 460,
+                          width: 28,
+                          timer: 0.7,
+                          maxTimer: 0.7,
+                          damage: 155,
+                          color: '#fef08a',
+                          stageId,
+                        });
+                      }
+                      addFloatingText(e.x, e.y - e.radius - 20, '별자리 궤도 광선!', '#fef08a', 1.25);
+                    } else if (pattern === 1) {
+                      bossHazardsRef.current.push({
+                        id: nextIdRef.current++,
+                        kind: 'radiantNova',
+                        x: e.x,
+                        y: e.y,
+                        radius: 260,
+                        angle: 0,
+                        width: 0,
+                        timer: 2.0,
+                        maxTimer: 2.0,
+                        damage: 240,
+                        color: '#f0abfc',
+                        stageId,
+                      });
+                      addFloatingText(e.x, e.y - e.radius - 20, '초신성 붕괴!', '#fef08a', 1.3);
+                    } else {
+                      for (let k = 0; k < 3; k++) {
+                        const sa = baseAngle + (k * Math.PI * 2) / 3;
+                        const sid = spawnEnemyFromSpec(ASTRAL_AVATAR_SPEC, false, false, undefined, false, {
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, e.x + Math.cos(sa) * 130)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, e.y + Math.sin(sa) * 130)),
+                        });
+                        const av = w.enemies.find((en) => en.id === sid);
+                        if (av) av.despawnTimer = 10.0;
+                      }
+                      addFloatingText(e.x, e.y - e.radius - 20, '별빛 화신 3기!', '#fde047', 1.25);
+                    }
                   } else {
                     // ── Stage 7 Boss: 태양의 심판관 세라핌 ──
                     if (pattern === 0) {
@@ -4508,8 +4763,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         bossHazardsRef.current.push({
                           id: nextIdRef.current++,
                           kind: 'lightSpear',
-                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.x + Math.cos(ang) * dist)),
-                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, target.y + Math.sin(ang) * dist)),
+                          x: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.x + Math.cos(ang) * dist)),
+                          y: Math.max(-WORLD_CLAMP, Math.min(WORLD_CLAMP, p.y + Math.sin(ang) * dist)),
                           angle: 0,
                           radius: 48,
                           width: 0,
@@ -4555,8 +4810,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   bossHazardsRef.current.push({
                     id: nextIdRef.current++,
                     kind: 'iceSpike',
-                    x: target.x,
-                    y: target.y,
+                    x: p.x,
+                    y: p.y,
                     angle: 0,
                     radius: 60,
                     width: 0,
@@ -4667,9 +4922,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
 
-          if (!p.isGhost && p.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= e.radius + 14) {
-            hurtPlayer(e.damage, e);
-          }
+          const pHitR =
+            p.slimeId === 'majin' && (p.absorptionStacks ?? 0) >= 600 ? 14 * 1.35 : 14;
+          if (Math.hypot(e.x - p.x, e.y - p.y) <= e.radius + pHitR) hurtPlayer(e.damage, e);
         }
 
         // Update 0.6s Boss Red Ground Warning Zones & Execute Impacts
@@ -5022,8 +5277,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               continue;
             }
           } else {
-            pr.x += pr.vx * dt;
-            pr.y += pr.vy * dt;
+            const projSlow =
+              pr.fromEnemy &&
+              w.hazards.some(
+                (hz) => hz.kind === 'chronoField' && Math.hypot(pr.x - hz.x, pr.y - hz.y) <= hz.radius + pr.radius
+              )
+                ? 0.4
+                : 1;
+            pr.x += pr.vx * dt * projSlow;
+            pr.y += pr.vy * dt * projSlow;
+            if (pr.bouncesLeft && pr.bouncesLeft > 0) {
+              if (pr.x < -WORLD_CLAMP || pr.x > WORLD_CLAMP) {
+                pr.vx *= -1;
+                pr.bouncesLeft -= 1;
+              }
+              if (pr.y < -WORLD_CLAMP || pr.y > WORLD_CLAMP) {
+                pr.vy *= -1;
+                pr.bouncesLeft -= 1;
+              }
+            }
           }
 
           // Giant Snowball grows up to 1.8x size over rolled distance!
@@ -5034,14 +5306,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
 
           if (pr.fromEnemy) {
-            const pd = Math.hypot(pr.x - p.x, pr.y - p.y);
-            if ((levelUpModalOpenRef.current || p.barrierTimer > 0) && pd <= REPULSION_BARRIER_RADIUS + pr.radius) {
-              spawnParticles(pr.x, pr.y, '#7dd3fc', 5, 110, 3);
-              w.evadedCountRun++;
-              w.projectiles.splice(i, 1);
-              continue;
-            }
-            if (pd <= pr.radius + 14) {
+            const pHitR =
+              p.slimeId === 'majin' && (p.absorptionStacks ?? 0) >= 600 ? 14 * 1.35 : 14;
+            if (Math.hypot(pr.x - p.x, pr.y - p.y) <= pr.radius + pHitR) {
               hurtPlayer(pr.damage, pr);
               if (pr.kind === 'sporeOrb' || pr.kind === 'iceArrow') {
                 playerDebuffRef.current.slowTimer = Math.max(playerDebuffRef.current.slowTimer, 1.2);
@@ -5228,6 +5495,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 }
               } else {
                 damageEnemy(e, pr.damage, { forceCrit: pr.crit });
+                if (pr.kind === 'bloodBat' && p.slimeId === 'vampire') {
+                  const maxPerSec = p.maxHp * 0.05;
+                  const room = Math.max(0, maxPerSec - w.vampireHealBucket);
+                  const rawHeal = Math.max(1, Math.round(pr.damage * 0.06));
+                  const actualHeal = Math.min(rawHeal, room);
+                  if (actualHeal > 0) {
+                    w.vampireHealBucket += actualHeal;
+                    p.hp = Math.min(p.maxHp, p.hp + actualHeal);
+                    p.vampireLifesteal = (p.vampireLifesteal ?? 0) + actualHeal;
+                    checkEvolution(p);
+                  }
+                } else if (pr.kind === 'ballLightning' && p.slimeId === 'thunder') {
+                  p.thunderShocks = (p.thunderShocks ?? 0) + 1;
+                  checkEvolution(p);
+                }
               }
 
               pr.pierce--;
@@ -5390,9 +5672,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             continue;
           }
 
-          if (hz.kind === 'healingRingPulse' || hz.kind === 'gravityHammerSlam') {
+          if (hz.kind === 'healingRingPulse' || hz.kind === 'gravityHammerSlam' || hz.kind === 'majinPunch') {
             if (hz.kind === 'healingRingPulse') {
               hz.radius = hz.maxRadius * (1 - hz.life / hz.maxLife);
+            }
+            continue;
+          }
+
+          if (hz.kind === 'chronoField') {
+            hz.tickTimer -= dt;
+            if (hz.tickTimer <= 0) {
+              hz.tickTimer = 0.5;
+              for (const e of w.enemies) {
+                if (e.hp > 0 && Math.hypot(e.x - hz.x, e.y - hz.y) <= hz.radius + e.radius) {
+                  damageEnemy(e, hz.damage);
+                }
+              }
             }
             continue;
           }
@@ -5445,10 +5740,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Pickups (Shared Arena World in Co-op via Host-authoritative collect_drop / drop_claimed!)
+        // Pickups
         for (let i = w.pickups.length - 1; i >= 0; i--) {
           const pk = w.pickups[i];
-          if (!pk.isMagnetized && mode !== 'guest') {
+          if (!pk.isMagnetized) {
             pk.life -= dt;
           }
           pk.bobPhase += dt;
@@ -5468,41 +5763,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             pk.y += (dy / d) * 360 * dt;
           }
           if (d <= (pk.isMagnetized ? 28 : 22) && !p.isGhost) {
-            const dropKey = String(pk.id);
-            if (mode === 'guest') {
-              if (!claimedDropIdsRef.current.has(dropKey)) {
-                claimedDropIdsRef.current.add(dropKey);
-                if (pk.kind === 'xp') {
-                  p.xp += Math.round(pk.value * mods.xpMult);
-                  soundEngine.playXp();
-                  if (p.xp >= p.xpToNext && !levelUpModalOpenRef.current) {
-                    p.xp -= p.xpToNext;
-                    p.level += 1;
-                    p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
-                    openLevelUpModal(p);
-                  }
-                } else if (pk.kind === 'gold' || pk.kind === 'bigGold') {
-                  if (w.time < 360) {
-                    const gained = Math.round(pk.value * mods.goldMult);
-                    p.runGold += gained;
-                    soundEngine.playCoin();
-                    addFloatingText(p.x, p.y - 22, `+${gained}G`, '#fbbf24', 0.9);
-                    if (p.slimeId === 'goblin') checkEvolution(p);
-                  }
-                } else if (pk.kind === 'heal') {
-                  p.hp = Math.min(p.maxHp, p.hp + pk.value);
-                  addFloatingText(p.x, p.y - 22, `+${pk.value} HP`, '#4ade80', 1.0);
-                  soundEngine.playCoin();
-                }
-                coopPeer.send({ type: 'collect_drop', dropId: pk.id, collectorId: p.id });
-              }
-              w.pickups.splice(i, 1);
-              continue;
-            }
             if (pk.kind === 'xp') {
               p.xp += Math.round(pk.value * mods.xpMult);
               soundEngine.playXp();
-              if (p.xp >= p.xpToNext && !levelUpModalOpenRef.current) {
+              if (p.xp >= p.xpToNext) {
                 p.xp -= p.xpToNext;
                 p.level += 1;
                 p.xpToNext = Math.round(50 + p.level * 28 + Math.pow(p.level, 1.35) * 8);
@@ -5517,18 +5781,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 if (p.slimeId === 'goblin') checkEvolution(p);
               }
             } else if (pk.kind === 'heal') {
-              p.hp = Math.min(p.maxHp, p.hp + pk.value);
-              addFloatingText(p.x, p.y - 22, `+${pk.value} HP`, '#4ade80', 1.0);
+              const healAmt = p.slimeId === 'vampire' ? Math.max(1, Math.round(pk.value * 0.3)) : pk.value;
+              p.hp = Math.min(p.maxHp, p.hp + healAmt);
+              addFloatingText(p.x, p.y - 22, `+${healAmt} HP`, '#4ade80', 1.0);
               soundEngine.playCoin();
-            }
-            if (mode === 'host') {
-              coopPeer.send({
-                type: 'drop_claimed',
-                dropId: pk.id,
-                collectorId: p.id,
-                kind: pk.kind,
-                value: pk.value,
-              });
             }
             w.pickups.splice(i, 1);
           }
@@ -5571,7 +5827,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               isGhost: p.isGhost,
               reviveProgress: p.reviveProgress,
               wobblePhase: p.wobblePhase,
-              barrierTimer: levelUpModalOpenRef.current ? 0.4 : p.barrierTimer,
+              barrierTimer: p.barrierTimer,
               diceValue: p.diceValue,
               rockArmor: p.rockArmor,
               mirrorWards: p.mirrorWards,
@@ -5586,21 +5842,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 time: w.time,
                 bossSummoned: w.bossSummoned,
                 wraithSwarm: w.wraithSwarm,
-                revivesRemaining: w.revivesRemaining,
                 altarX: w.altar.x,
                 altarY: w.altar.y,
                 altarCharge: w.altar.charge,
                 chests: w.chests,
                 chestsOpened: w.chestsOpened,
                 magnets: w.magnets,
-                drops: w.pickups.slice(0, 140).map((pk) => ({
-                  id: pk.id,
-                  k: pk.kind,
-                  x: Math.round(pk.x),
-                  y: Math.round(pk.y),
-                  v: pk.value,
-                  m: pk.isMagnetized ? 1 : 0,
-                })),
                 enemies: w.enemies.slice(0, 75).map((e) => ({
                   id: e.id,
                   t: e.type,
@@ -5641,18 +5888,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Lush 16-bit layered forest / stone arena perimeter (viewport-culled for 4500x4500)
       drawWorldBorder(ctx, WORLD_HALF, stageId, camX, camY, cw, ch);
 
-      // Fading pixel slime trail anchored flush to the ground (skipped in Low-Spec Mode)
-      if (!lowSpecModeRef.current) {
-        for (const tr of w.slimeTrail) {
-          const a = Math.max(0, tr.life / tr.maxLife) * 0.34;
-          ctx.save();
-          ctx.globalAlpha = a;
-          ctx.fillStyle = slimeDef.bodyLight;
-          ctx.beginPath();
-          ctx.ellipse(Math.round(tr.x), Math.round(tr.y), tr.radius * 1.15, tr.radius * 0.52, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
+      // Fading pixel slime trail anchored flush to the ground
+      for (const tr of w.slimeTrail) {
+        const a = Math.max(0, tr.life / tr.maxLife) * 0.34;
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.fillStyle = slimeDef.bodyLight;
+        ctx.beginPath();
+        ctx.ellipse(Math.round(tr.x), Math.round(tr.y), tr.radius * 1.15, tr.radius * 0.52, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
 
       // Ancient Boss Summon Altar landmark
@@ -5724,6 +5969,73 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fillRect(hz.x - 1, hz.y - 15, 2, 5);
           ctx.fillStyle = Math.floor(w.time * 20) % 2 === 0 ? '#fde047' : '#fb923c';
           ctx.fillRect(hz.x - 3, hz.y - 19, 6, 5);
+        } else if (hz.kind === 'chronoField') {
+          ctx.globalAlpha = 0.22;
+          ctx.fillStyle = '#14b8a6';
+          ctx.beginPath();
+          ctx.arc(hz.x, hz.y, hz.radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 0.85;
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 4;
+          ctx.setLineDash([12, 8]);
+          ctx.beginPath();
+          ctx.arc(hz.x, hz.y, hz.radius, w.time * 1.5, w.time * 1.5 + Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.strokeStyle = '#5eead4';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(hz.x, hz.y);
+          ctx.lineTo(hz.x + Math.cos(w.time * 2.2) * hz.radius * 0.65, hz.y + Math.sin(w.time * 2.2) * hz.radius * 0.65);
+          ctx.stroke();
+        } else if (hz.kind === 'majinPunch') {
+          const alpha = Math.max(0, Math.min(1, hz.life / Math.max(0.01, hz.maxLife)));
+          const a = hz.angle ?? 0;
+          const extend = Math.sin(alpha * Math.PI);
+          const len = hz.maxRadius * Math.min(1, extend * 1.15);
+          const x2 = hz.x + Math.cos(a) * len;
+          const y2 = hz.y + Math.sin(a) * len;
+          const fr = hz.width ?? 14;
+          // Stage 3 translucent pink afterimage arm
+          if (p.evoStage === 3) {
+            ctx.save();
+            ctx.globalAlpha = 0.38 * alpha;
+            ctx.strokeStyle = '#fbcfe8';
+            ctx.lineWidth = 14;
+            ctx.beginPath();
+            ctx.moveTo(hz.x, hz.y);
+            ctx.lineTo(hz.x + Math.cos(a) * (len * 0.9), hz.y + Math.sin(a) * (len * 0.9));
+            ctx.stroke();
+            ctx.restore();
+          }
+          // Main elastic pink arm & dark magenta outline
+          ctx.globalAlpha = Math.min(1, alpha * 1.4);
+          ctx.strokeStyle = '#831843';
+          ctx.lineWidth = 12;
+          ctx.beginPath();
+          ctx.moveTo(hz.x, hz.y);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.strokeStyle = '#f472b6';
+          ctx.lineWidth = 7;
+          ctx.beginPath();
+          ctx.moveTo(hz.x, hz.y);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          // Oversized pink jelly fist
+          ctx.fillStyle = '#831843';
+          ctx.beginPath();
+          ctx.arc(x2, y2, fr + 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#f472b6';
+          ctx.beginPath();
+          ctx.arc(x2, y2, fr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fbcfe8';
+          ctx.beginPath();
+          ctx.arc(x2 - 4, y2 - 4, Math.max(3, fr * 0.38), 0, Math.PI * 2);
+          ctx.fill();
         } else if (hz.kind === 'shockwave' || hz.kind === 'rockBlast' || hz.kind === 'cleave' || hz.kind === 'healingRingPulse') {
           ctx.globalAlpha = Math.min(0.9, hz.life / Math.max(0.24, hz.maxLife));
           ctx.strokeStyle = hz.color;
@@ -6147,7 +6459,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           bossTelegraphsRef.current.get(e.id) ?? 0,
           Boolean(e.shieldTimer && e.shieldTimer > 0)
         );
-        if (e.type === 'torchbearer' && !lowSpecModeRef.current) {
+        if (e.type === 'torchbearer') {
           // Purely visual warm orange flickering torch glow & rising embers
           const tx = e.x + 12;
           const ty = e.y - 11;
@@ -6230,22 +6542,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fillStyle = rp.isGhost ? '#fca5a5' : (rp.color ?? '#38bdf8');
           ctx.fillText(tag, Math.round(rp.x), Math.round(rp.y) - 35);
           ctx.restore();
-          if (rp.barrierTimer > 0) {
-            const rr = REPULSION_BARRIER_RADIUS;
-            const rRatio = Math.min(1, rp.barrierTimer / 0.4);
-            ctx.save();
-            ctx.fillStyle = `rgba(56, 189, 248, ${0.14 * rRatio})`;
-            ctx.beginPath();
-            ctx.arc(rp.x, rp.y, rr, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = `rgba(125, 211, 252, ${0.9 * rRatio})`;
-            ctx.lineWidth = 5;
-            ctx.setLineDash([10, 6]);
-            ctx.beginPath();
-            ctx.arc(rp.x, rp.y, rr, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.restore();
-          }
           if (rp.isGhost) {
             ctx.save();
             ctx.strokeStyle = '#ef4444';
@@ -6259,13 +6555,64 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         });
       }
 
-      // Local Player Slime with bounce, lean & attack core flash!
+      // Majin Slime: pulling pink absorption energy orbs into body
+      if (w.majinOrbs.length > 0) {
+        for (let i = w.majinOrbs.length - 1; i >= 0; i--) {
+          const orb = w.majinOrbs[i];
+          orb.life -= 1 / 60;
+          orb.x += (p.x - orb.x) * 0.16;
+          orb.y += (p.y - orb.y) * 0.16;
+          const d = Math.hypot(p.x - orb.x, p.y - orb.y);
+          ctx.save();
+          ctx.fillStyle = '#fbcfe8';
+          ctx.fillRect(Math.round(orb.x) - 3, Math.round(orb.y) - 3, 6, 6);
+          ctx.fillStyle = '#f472b6';
+          ctx.fillRect(Math.round(orb.x) - 5, Math.round(orb.y) - 5, 10, 10);
+          ctx.restore();
+          if (orb.life <= 0 || d < 14) {
+            w.majinOrbs.splice(i, 1);
+          }
+        }
+      }
+
+      // Ninja Stage 3: 2 translucent black shadow-clone mini-slimes trailing behind movement path!
+      if (p.slimeId === 'ninja' && p.evoStage === 3 && !p.isGhost && w.slimeTrail.length >= 2) {
+        const cloneIdxs = [Math.max(0, w.slimeTrail.length - 2), Math.max(0, w.slimeTrail.length - 4)];
+        cloneIdxs.forEach((ci, idx) => {
+          const tr = w.slimeTrail[ci];
+          if (!tr) return;
+          ctx.save();
+          ctx.globalAlpha = 0.45;
+          drawPixelSlime(ctx, {
+            x: tr.x + (idx === 0 ? -12 : 12),
+            y: tr.y,
+            slimeId: 'ninja',
+            evoStage: 1,
+            scale: 1.2,
+            time: w.time,
+            facingX: p.facingX,
+            isGhost: false,
+          });
+          ctx.restore();
+        });
+      }
+
+      // Local Player Slime with bounce, lean, attack flash & Majin absorption scale growth!
+      const majinVisualScale = (() => {
+        if (p.slimeId !== 'majin') return 1;
+        const st = p.absorptionStacks ?? 0;
+        if (st >= 600) return 1.85;
+        if (st >= 300) return 1.55;
+        if (st >= 100) return 1.25;
+        return 1 + Math.floor(st / 10) * 0.015;
+      })();
+
       drawPixelSlime(ctx, {
         x: p.x,
         y: p.y,
         slimeId: p.slimeId,
         evoStage: p.evoStage,
-        scale: 2,
+        scale: 2 * majinVisualScale,
         time: w.time,
         facingX: p.facingX,
         moveX: lastMoveX,
@@ -6280,41 +6627,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         overheated: p.mechaOverheated > 0,
       });
 
-      // Glowing Blue Pixel Repulsion Barrier (radius 150px) during Level-Up Modal + 0.4s after closing
-      if (levelUpModalOpenRef.current || p.barrierTimer > 0) {
-        const isModalShield = levelUpModalOpenRef.current;
-        const pulse = isModalShield ? 0.85 + Math.sin(w.time * 8) * 0.15 : Math.min(1, p.barrierTimer / 0.4);
-        const br = REPULSION_BARRIER_RADIUS;
+      // 0.4s Blue Repulsion Barrier (radius 120px)
+      if (p.barrierTimer > 0) {
+        const ratio = p.barrierTimer / 0.4;
         ctx.save();
-        ctx.fillStyle = `rgba(37, 99, 235, ${0.14 * pulse})`;
+        ctx.fillStyle = `rgba(56, 189, 248, ${0.18 * ratio})`;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, br, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 120, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(56, 189, 248, ${0.1 * pulse})`;
+        ctx.strokeStyle = `rgba(186, 230, 253, ${0.95 * ratio})`;
+        ctx.lineWidth = 6;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, br - 12, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = `rgba(14, 165, 233, ${0.7 * pulse})`;
-        ctx.lineWidth = 10;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, br, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 120, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.strokeStyle = `rgba(186, 230, 253, ${0.96 * pulse})`;
-        ctx.lineWidth = 4;
-        ctx.setLineDash([12, 6]);
-        ctx.lineDashOffset = -(w.time * 64);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, br, 0, Math.PI * 2);
-        ctx.stroke();
-        // Crisp 4px pixel sparks orbiting the 150px perimeter
-        ctx.setLineDash([]);
-        ctx.fillStyle = `rgba(224, 242, 254, ${0.95 * pulse})`;
-        for (let k = 0; k < 16; k++) {
-          const ang = (k / 16) * Math.PI * 2 + w.time * 1.6;
-          const sx = Math.round(p.x + Math.cos(ang) * br) - 2;
-          const sy = Math.round(p.y + Math.sin(ang) * br) - 2;
-          ctx.fillRect(sx, sy, 4, 4);
-        }
         ctx.restore();
       }
 
@@ -6824,16 +7149,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           continue;
         }
 
-        // Fallback crisp circular orb (skip outer glow halo in Low-Spec Mode)
-        if (!lowSpecModeRef.current) {
-          ctx.save();
-          ctx.globalAlpha = pr.fromEnemy ? 0.24 : 0.28;
-          ctx.fillStyle = pr.color;
-          ctx.beginPath();
-          ctx.arc(pr.x, pr.y, r * 2.0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
+        // Fallback crisp circular orb (ricochetOrb, missile, goldCoin, enemyBolt, bossOrb — NO plain squares!)
+        ctx.save();
+        ctx.globalAlpha = pr.fromEnemy ? 0.24 : 0.28;
+        ctx.fillStyle = pr.color;
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, r * 2.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
         ctx.fillStyle = '#14161f';
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, r + 2, 0, Math.PI * 2);
@@ -6852,10 +7175,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // Floating ambient 4-point sparkles (reduced 80% in Low-Spec Mode: 14 -> 3)
+      // Floating ambient 4-point gold/cyan/violet star sparkles around the arena view
       const sparkleColors = ['#fbbf24', '#38bdf8', '#c084fc'];
-      const sparkleCount = lowSpecModeRef.current ? 3 : 14;
-      for (let i = 0; i < sparkleCount; i++) {
+      for (let i = 0; i < 14; i++) {
         const seedX = ((i * 197.3) % 900) - 450;
         const seedY = ((i * 131.7) % 520) - 260;
         const driftX = Math.sin(w.time * 0.65 + i * 1.4) * 18;
@@ -6935,7 +7257,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           mechaOverheated: p.mechaOverheated,
           isGhost: p.isGhost,
           reviveProgress: p.reviveProgress,
-          revivesRemaining: w.revivesRemaining,
           allyCount: w.allies.length,
           speedBoostActive: p.speedBoostTimer > 0,
           spawnPhaseLabel: getSpawnPhaseLabel(w.time),
@@ -7094,14 +7415,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   보스전 진행 중!
                 </div>
               )}
-              {partyScale.partyCount > 1 && (
-                <div
-                  className="px-2.5 py-1.5 bg-[#1e1b4b] border-2 border-[#6366f1] text-[11px] text-[#fde047] whitespace-nowrap tabular-nums"
-                  title={`적 HP ${partyScale.enemyHpMult.toFixed(2)}x · 적 DMG ${partyScale.enemyDmgMult.toFixed(2)}x · 스폰 ${partyScale.spawnCountMult.toFixed(1)}x`}
-                >
-                  👥 {partyScale.partyCount}인 협동 보정: 적 HP {partyScale.enemyHpMult.toFixed(2)}x
-                </div>
-              )}
             </div>
 
             {hud.bossSummoned && hud.bossMaxHp > 0 && (
@@ -7247,9 +7560,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         })}
       </div>
 
-      {/* Invulnerable 3-Choice Level-Up Modal (Non-Pausing World + 150px Blue Repulsion Barrier + 15s Countdown) */}
+      {/* Invulnerable 3-Choice Level-Up Modal (Ornate Gold Frame + 15s Countdown) */}
       {levelUpOptions && (
-        <div className="fixed inset-0 z-40 bg-[#050b18]/35 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center p-4">
           <div className="pixel-panel w-full max-w-3xl p-6 flex flex-col gap-4">
             {/* 15-Second Real-Time Countdown Bar */}
             <div className="flex flex-col gap-1.5">
@@ -7279,7 +7592,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             <div className="text-center border-b-2 border-[#d97706] pb-3">
               <div className="text-xs text-[#38bdf8] mb-1">
-                완전 무적 + 150px 파란 반발 결계 활성 · 슬롯 [전용 1] + [공용 {equippedCommonCount}/{MAX_COMBINED_COMMON_SLOTS}] · 최대 Lv.{MAX_COMMON_SKILL_LEVEL}
+                완전 무적 상태 · 슬롯 [전용 1] + [공용 {equippedCommonCount}/{MAX_COMBINED_COMMON_SLOTS}] · 최대 Lv.{MAX_COMMON_SKILL_LEVEL}
               </div>
               <h2 className="text-2xl text-[#fde047] pixel-text-outline">레벨 업! (Lv.{hud.level})</h2>
               {slimeId === 'gambler' && (
@@ -7416,7 +7729,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             </p>
 
             <button
-              onClick={() => onExitToLobby()}
+              onClick={onExitToLobby}
               className="pixel-btn w-full py-3 bg-[#1e243d] text-[#fbbf24] text-base cursor-pointer"
             >
               로비로 돌아가기
@@ -7460,15 +7773,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               <span>👥 파티원 현황</span>
               <span className="text-[#94a3b8] tabular-nums">{hud.teammates.length}명</span>
             </div>
-            <div
-              className={`px-2 py-1 border-2 border-[#11131a] text-[10px] text-center tabular-nums pixel-text-outline-sm ${
-                hud.revivesRemaining > 0
-                  ? 'bg-[#14532d]/85 text-[#bbf7d0]'
-                  : 'bg-[#450a0a]/90 text-[#fca5a5]'
-              }`}
-            >
-              💖 남은 부활: {hud.revivesRemaining}/{MAX_REVIVE_CHARGES}
-            </div>
             {hud.teammates.map((tm) => {
               const tmHpPct = tm.maxHp > 0 ? Math.max(0, Math.min(100, (tm.hp / tm.maxHp) * 100)) : 0;
               const downed = tm.isGhost || tm.hp <= 0;
@@ -7493,9 +7797,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     </div>
                     {downed ? (
                       <div className="text-[10px] text-[#fca5a5] animate-pulse text-center bg-[#7f1d1d] border border-[#ef4444] py-0.5 leading-none">
-                        {hud.revivesRemaining > 0
-                          ? `👻 부활 필요! (${tm.reviveProgress.toFixed(1)}/2.0s)`
-                          : '👻 관전 중 (부활 소진)'}
+                        👻 부활 필요!
                       </div>
                     ) : (
                       <div className="w-full h-3 bg-[#11131a] border border-[#334155] relative">
@@ -7598,23 +7900,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 coopPeer.disconnect();
                 onExitToLobby();
               }}
-              className="pixel-btn w-full py-2 bg-[#334155] text-[#fefce8] text-xs cursor-pointer"
+              className="pixel-btn w-full py-2 bg-[#7f1d1d] text-[#fefce8] text-xs cursor-pointer"
             >
-              🚪 나만 나가기
+              🚪 방 나가기
             </button>
-            {mode === 'host' && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  coopPeer.returnAllToLobbyKeepParty('방장');
-                  onExitToLobby('파티를 유지한 채 모두 로비로 이동했습니다! (준비 상태를 다시 확인하세요)');
-                }}
-                className="pixel-btn w-full py-2 bg-[#0f766e] text-[#fefce8] text-xs cursor-pointer"
-              >
-                🚪 파티원 함께 로비로 (파티 유지)
-              </button>
-            )}
             <button
               type="button"
               onClick={handleTogglePause}

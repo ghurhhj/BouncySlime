@@ -83,8 +83,6 @@ interface PixelCheckboxProps {
   label: string;
   desc?: string;
   checked: boolean;
-  disabled?: boolean;
-  badge?: string;
   onChange: (next: boolean) => void;
 }
 
@@ -95,39 +93,25 @@ export const PixelCheckbox: React.FC<PixelCheckboxProps> = ({
   label,
   desc,
   checked,
-  disabled = false,
-  badge,
   onChange,
 }) => {
   return (
     <button
       type="button"
-      disabled={disabled}
       onClick={() => {
-        if (disabled) return;
         soundEngine.playClick();
         onChange(!checked);
       }}
-      className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 bg-[#121822] border-[3px] border-[#11131a] text-left ${
-        disabled ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[#1a2434] cursor-pointer'
-      }`}
+      className="w-full flex items-center justify-between gap-3 px-3 py-2.5 bg-[#121822] border-[3px] border-[#11131a] hover:bg-[#1a2434] cursor-pointer text-left"
       style={{
         boxShadow: 'inset 0 0 0 2px #334155, inset 0 2px 0 2px rgba(255,255,255,0.06)',
       }}
       role="checkbox"
       aria-checked={checked}
-      aria-disabled={disabled}
     >
-      <div className="flex flex-col min-w-0">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-sm text-[#fefce8] pixel-text-outline-sm">{label}</span>
-          {badge && (
-            <span className="px-1.5 py-0.5 text-[9px] bg-[#1e293b] border border-[#38bdf8] text-[#7dd3fc] leading-none">
-              {badge}
-            </span>
-          )}
-        </div>
-        {desc && <span className="text-[11px] text-[#94a3b8] mt-0.5 leading-snug">{desc}</span>}
+      <div className="flex flex-col">
+        <span className="text-sm text-[#fefce8] pixel-text-outline-sm">{label}</span>
+        {desc && <span className="text-[11px] text-[#94a3b8] mt-0.5">{desc}</span>}
       </div>
       <div
         className="w-7 h-7 border-[3px] border-[#11131a] shrink-0 flex items-center justify-center"
@@ -165,19 +149,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   if (!open) return null;
 
-  const effectiveShake = settings.lowSpecMode ? false : settings.screenShake;
-
   return (
     <div
       className="fixed inset-0 z-[70] bg-[#11131a]/80 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="pixel-panel w-full max-w-md p-6 flex flex-col gap-4 max-h-[92vh] overflow-y-auto"
+        className="pixel-panel w-full max-w-md p-6 flex flex-col gap-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b-[3px] border-[#11131a] pb-3">
-          <h2 className="text-xl text-[#fde047] pixel-text-outline">⚙️ 설정</h2>
+          <h2 className="text-xl text-[#fde047] pixel-text-outline">설정</h2>
           <button
             type="button"
             onClick={() => {
@@ -190,69 +172,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* 1. Low-Spec Performance Toggle */}
-        <div className="flex flex-col gap-2">
-          <div className="text-[11px] text-[#38bdf8] pixel-text-outline-sm">성능 최적화</div>
-          <PixelCheckbox
-            label="저사양 모드 (LOW-SPEC)"
-            badge={settings.lowSpecMode ? 'ON' : 'OFF'}
-            desc="배경 파티클 80% 감소 · 타격 스파크 30개 제한 · 슬라임 흔적/글로우/화면 흔들림 비활성화"
-            checked={settings.lowSpecMode}
-            onChange={(lowSpecMode) =>
-              onUpdateSettings({
-                ...settings,
-                lowSpecMode,
-                screenShake: lowSpecMode ? false : settings.screenShake,
-              })
-            }
-          />
-        </div>
-
-        {/* 2. Audio Sliders & Mute */}
-        <div className="border-t-[3px] border-[#11131a] pt-3 flex flex-col gap-3">
-          <div className="text-[11px] text-[#4ade80] pixel-text-outline-sm">사운드 설정</div>
+        <div className="flex flex-col gap-3.5">
           <PixelSlider
-            label="배경음 (BGM 볼륨)"
+            label="배경음악 (BGM) 볼륨"
             value={settings.bgmVolume}
             activeColor="#38bdf8"
             onChange={(bgmVolume) => onUpdateSettings({ ...settings, bgmVolume })}
           />
+
           <PixelSlider
-            label="효과음 (SFX 볼륨)"
+            label="효과음 (SFX) 볼륨"
             value={settings.sfxVolume}
             activeColor="#4ade80"
             onChange={(sfxVolume) => onUpdateSettings({ ...settings, sfxVolume })}
           />
-          <PixelCheckbox
-            label="🔇 전체 음소거"
-            desc="모든 배경음과 효과음을 즉시 끕니다."
-            checked={muted}
-            onChange={() => onToggleMute()}
-          />
-        </div>
 
-        {/* 3. Combat Visual Toggles */}
-        <div className="border-t-[3px] border-[#11131a] pt-3 flex flex-col gap-2">
-          <div className="text-[11px] text-[#fbbf24] pixel-text-outline-sm">전투 연출 옵션</div>
-          <PixelCheckbox
-            label="데미지 숫자 표시"
-            badge={settings.showDamageNumbers ? 'ON' : 'OFF'}
-            desc="적 타격 시 떠오르는 피해량 숫자 표시"
-            checked={settings.showDamageNumbers}
-            onChange={(showDamageNumbers) => onUpdateSettings({ ...settings, showDamageNumbers })}
-          />
-          <PixelCheckbox
-            label="화면 흔들림"
-            badge={settings.lowSpecMode ? '저사양 강제 OFF' : effectiveShake ? 'ON' : 'OFF'}
-            desc={
-              settings.lowSpecMode
-                ? '저사양 모드 활성화 중에는 자동으로 꺼집니다.'
-                : '보스 출현, 충격파, 피격 시 화면 진동'
-            }
-            checked={effectiveShake}
-            disabled={settings.lowSpecMode}
-            onChange={(screenShake) => onUpdateSettings({ ...settings, screenShake })}
-          />
+          <div className="border-t-[3px] border-[#11131a] pt-3 flex flex-col gap-2">
+            <PixelCheckbox
+              label="전체 음소거"
+              desc="모든 배경음악과 효과음을 끕니다."
+              checked={muted}
+              onChange={() => onToggleMute()}
+            />
+            <PixelCheckbox
+              label="화면 흔들림 효과"
+              desc="보스 출현, 충격파, 피격 시 화면 진동"
+              checked={settings.screenShake}
+              onChange={(screenShake) => onUpdateSettings({ ...settings, screenShake })}
+            />
+            <PixelCheckbox
+              label="데미지 숫자 표시"
+              desc="적 타격 시 떠오르는 피해량 숫자 표시"
+              checked={settings.showDamageNumbers}
+              onChange={(showDamageNumbers) => onUpdateSettings({ ...settings, showDamageNumbers })}
+            />
+          </div>
         </div>
 
         <button

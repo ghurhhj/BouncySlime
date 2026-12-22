@@ -16,12 +16,12 @@ import {
   SHOP_SKILL_IDS,
   getUpgradeCost,
 } from '../data/skills';
-import { DIFFICULTIES, STAGES, getPartyScaling } from '../data/stages';
+import { DIFFICULTIES, STAGES } from '../data/stages';
 import { drawSlimePreviewToCanvas } from '../utils/pixelArt';
-import { exportSaveCode, importSaveCode } from '../utils/storage';
 import { soundEngine } from '../utils/soundEngine';
 import { coopPeer, CoopStatus } from '../network/coopPeer';
-import { Volume2, VolumeX, Copy, Check, X, Lock, Users, Shield, Swords, Settings } from 'lucide-react';
+import type { CloudUser } from '../config/firebase';
+import { Volume2, VolumeX, Lock, Users, Shield, Swords, Settings, LogOut } from 'lucide-react';
 import { QaPanel } from './QaPanel';
 import { AdminAuthModal } from './AdminAuthModal';
 import { isAdminSessionActive } from '../utils/adminGate';
@@ -32,18 +32,16 @@ import { DeploymentDioramaCanvas } from './DeploymentDioramaCanvas';
 
 interface LobbyProps {
   save: SaveData;
-  notice?: string | null;
-  onClearNotice?: () => void;
+  cloudUser: CloudUser | null;
+  authBusy: boolean;
+  authNotice: string | null;
+  onGoogleSignIn: () => void;
+  onGoogleSignOut: () => void;
+  onGlobalWipe: () => Promise<{ ok: boolean; wipedDocs: number; cloudConnected: boolean; error?: string }>;
   onUpdateSave: (next: SaveData) => void;
   onToggleMute: () => void;
   onUpdateSettings: (next: GameSettings) => void;
-  onStartGame: (
-    mode: CoopRole,
-    stageId: StageId,
-    difficulty: DifficultyId,
-    slimeId: SlimeId,
-    partyCount?: number
-  ) => void;
+  onStartGame: (mode: CoopRole, stageId: StageId, difficulty: DifficultyId, slimeId: SlimeId) => void;
 }
 
 type LobbyTab = 'slimes' | 'forge' | 'deck' | 'shop' | 'deploy';
@@ -80,8 +78,12 @@ const SlimePortrait: React.FC<{ slimeId: SlimeId; evoStage: 1 | 2 | 3; size?: nu
 
 export const Lobby: React.FC<LobbyProps> = ({
   save,
-  notice,
-  onClearNotice,
+  cloudUser,
+  authBusy,
+  authNotice,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  onGlobalWipe,
   onUpdateSave,
   onToggleMute,
   onUpdateSettings,
@@ -90,12 +92,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [tab, setTab] = useState<LobbyTab>('slimes');
   const [previewEvo, setPreviewEvo] = useState<1 | 2 | 3>(1);
   const [focusedSlime, setFocusedSlime] = useState<SlimeId>(save.selectedSlime);
-  const [backupOpen, setBackupOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [exportCode, setExportCode] = useState('');
-  const [importInput, setImportInput] = useState('');
-  const [backupMsg, setBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [copied, setCopied] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [coopStatus, setCoopStatus] = useState<CoopStatus>(() => coopPeer.getStatus());
   const [coopBusy, setCoopBusy] = useState(false);
@@ -104,30 +101,16 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const logoClickCountRef = useRef(0);
   const logoLastClickRef = useRef(0);
-  const [playModeChoice, setPlayModeChoice] = useState<'solo' | 'coop'>(() =>
-    coopPeer.getStatus().role !== 'solo' ? 'coop' : 'solo'
-  );
+  const [playModeChoice, setPlayModeChoice] = useState<'solo' | 'coop'>('solo');
   const [deckWarning, setDeckWarning] = useState<string | null>(null);
-  const [disbandBanner, setDisbandBanner] = useState<string | null>(notice ?? null);
 
   useEffect(() => {
-    if (notice) {
-      setDisbandBanner(notice);
-      onClearNotice?.();
-      const t = window.setTimeout(() => setDisbandBanner(null), 5500);
-      return () => window.clearTimeout(t);
-    }
-  }, [notice, onClearNotice]);
+    setFocusedSlime(save.selectedSlime);
+  }, [save.selectedSlime]);
 
   const deckComplete =
     save.deckActives.length === DECK_ACTIVE_LIMIT &&
     save.deckPassives.length === DECK_PASSIVE_LIMIT;
-
-  const partyMembers = coopStatus.partyMembers ?? coopStatus.members;
-  const connectedGuests = partyMembers.filter((m) => !m.isHost);
-  const allGuestsReady = connectedGuests.length >= 1 && connectedGuests.every((g) => g.isReady);
-  const inCoopRoom = coopStatus.role !== 'solo';
-  const partyScaling = getPartyScaling(inCoopRoom ? partyMembers.length : 1);
 
   const handleTitleLogoClick = () => {
     const now = Date.now();
@@ -158,16 +141,7 @@ export const Lobby: React.FC<LobbyProps> = ({
     const unsubMsg = coopPeer.onMessage((msg) => {
       if (msg.type === 'start_game') {
         soundEngine.playClick();
-        onStartGame('guest', msg.stageId, msg.difficulty, save.selectedSlime, msg.partyCount);
-      } else if (msg.type === 'RETURN_TO_LOBBY_KEEP_PARTY') {
-        setPlayModeChoice('coop');
-        setDisbandBanner('파티를 유지한 채 모두 로비로 이동했습니다! (준비 상태를 다시 확인하세요)');
-        window.setTimeout(() => setDisbandBanner(null), 5500);
-      } else if (msg.type === 'disband_room') {
-        soundEngine.playPlayerHurt();
-        coopPeer.disconnect();
-        setDisbandBanner('방장이 파티를 해산하여 모두 로비로 이동했습니다.');
-        window.setTimeout(() => setDisbandBanner(null), 5500);
+        onStartGame('guest', msg.stageId, msg.difficulty, save.selectedSlime);
       }
     });
     return () => {
@@ -186,9 +160,14 @@ export const Lobby: React.FC<LobbyProps> = ({
     if (id === 'gambler') return save.gold >= (def.unlockCost ?? 12000);
     if (id === 'mecha') return save.gold >= (def.unlockCost ?? 30000) && save.stats.stage3BossClear;
     if (id === 'alchemist') return save.stats.stage1BossHalfHpClear;
-    if (id === 'golem') return save.stats.stage2BossLowHitClear;
+    if (id === 'golem') return save.stats.golemBoss10sClear;
     if (id === 'mirror') return save.stats.projectilesEvadedOrDestroyed >= 30;
     if (id === 'necro') return save.stats.fallenKnightsDefeated >= 50;
+    if (id === 'vampire') return save.stats.vampireNoHealClear;
+    if (id === 'ninja') return save.stats.ninjaStage4LowHitClear;
+    if (id === 'thunder') return save.stats.frostQueenClear;
+    if (id === 'chrono') return save.stats.voidBossClear || save.gold >= 50000;
+    if (id === 'majin') return (save.stats.maxRunKills ?? 0) >= 1000 && save.gold >= (def.unlockCost ?? 25000);
     return false;
   };
 
@@ -241,7 +220,7 @@ export const Lobby: React.FC<LobbyProps> = ({
     onUpdateSave({
       ...save,
       unlockedSlimes: SLIMES.map((s) => s.id),
-      unlockedStages: [1, 2, 3, 4, 5, 6, 7, 8],
+      unlockedStages: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     });
   };
 
@@ -259,40 +238,6 @@ export const Lobby: React.FC<LobbyProps> = ({
       ...save,
       unlockedShopSkills: [...SHOP_SKILL_IDS],
     });
-  };
-
-  const openBackupModal = () => {
-    soundEngine.playClick();
-    setExportCode(exportSaveCode(save));
-    setImportInput('');
-    setBackupMsg(null);
-    setCopied(false);
-    setBackupOpen(true);
-  };
-
-  const handleCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(exportCode);
-      setCopied(true);
-      soundEngine.playCoin();
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setBackupMsg({ ok: false, text: '클립보드 복사에 실패했습니다. 직접 드래그해 복사하세요.' });
-    }
-  };
-
-  const handleImportCode = () => {
-    const result = importSaveCode(importInput);
-    if (!result.ok) {
-      soundEngine.playPlayerHurt();
-      setBackupMsg({ ok: false, text: result.error });
-      return;
-    }
-    soundEngine.playEvolution();
-    onUpdateSave(result.data);
-    setFocusedSlime(result.data.selectedSlime);
-    setExportCode(exportSaveCode(result.data));
-    setBackupMsg({ ok: true, text: '세이브 데이터를 성공적으로 불러왔습니다!' });
   };
 
   const handleHostRoom = async () => {
@@ -321,11 +266,7 @@ export const Lobby: React.FC<LobbyProps> = ({
     }
   };
 
-  const handleStartGame = (launchMode: CoopRole) => {
-    const mode = launchMode === 'solo' ? 'SOLO' : 'COOP';
-    if (mode === 'COOP' && !allGuestsReady) return;
-    if (launchMode === 'guest') return;
-    if (launchMode === 'solo' && inCoopRoom) return;
+  const handleLaunch = (mode: CoopRole) => {
     if (!deckComplete) {
       soundEngine.unlock();
       soundEngine.playPlayerHurt();
@@ -338,16 +279,11 @@ export const Lobby: React.FC<LobbyProps> = ({
     }
     soundEngine.unlock();
     soundEngine.playLevelUp();
-    if (launchMode === 'host') {
-      if (!coopStatus.connected || !allGuestsReady) return;
-      const lockedPartyCount = Math.max(2, Math.min(4, partyMembers.length));
-      coopPeer.sendStartGame(save.selectedStage, save.selectedDifficulty, save.selectedSlime, lockedPartyCount);
-      onStartGame(launchMode, save.selectedStage, save.selectedDifficulty, save.selectedSlime, lockedPartyCount);
-      return;
+    if (mode === 'host' && coopStatus.connected) {
+      coopPeer.sendStartGame(save.selectedStage, save.selectedDifficulty, save.selectedSlime);
     }
-    onStartGame(launchMode, save.selectedStage, save.selectedDifficulty, save.selectedSlime, 1);
+    onStartGame(mode, save.selectedStage, save.selectedDifficulty, save.selectedSlime);
   };
-  const handleLaunch = handleStartGame;
 
   const currentStage = STAGES.find((s) => s.id === save.selectedStage) ?? STAGES[0];
   const currentDiff = DIFFICULTIES.find((d) => d.id === save.selectedDifficulty) ?? DIFFICULTIES[1];
@@ -358,13 +294,23 @@ export const Lobby: React.FC<LobbyProps> = ({
       case 'alchemist':
         return save.stats.stage1BossHalfHpClear ? '달성 완료' : '미달성';
       case 'golem':
-        return save.stats.stage2BossLowHitClear ? '달성 완료' : '미달성';
+        return save.stats.golemBoss10sClear ? '달성 완료' : '10.0초 이내 미달성';
       case 'mirror':
         return `${save.stats.projectilesEvadedOrDestroyed} / 30`;
       case 'necro':
         return `${save.stats.fallenKnightsDefeated} / 50`;
       case 'mecha':
-        return `보스3: ${save.stats.stage3BossClear ? 'O' : 'X'} · ${save.gold.toLocaleString()} / 30,000G`;
+        return `보스5: ${save.stats.stage3BossClear ? 'O' : 'X'} · ${save.gold.toLocaleString()} / 30,000G`;
+      case 'vampire':
+        return save.stats.vampireNoHealClear ? '달성 완료' : '미달성';
+      case 'ninja':
+        return save.stats.ninjaStage4LowHitClear ? '달성 완료' : '미달성';
+      case 'thunder':
+        return save.stats.frostQueenClear ? '달성 완료' : '미달성';
+      case 'chrono':
+        return `보스8: ${save.stats.voidBossClear ? 'O' : 'X'} · ${save.gold.toLocaleString()} / 50,000G`;
+      case 'majin':
+        return `단일 처치: ${(save.stats.maxRunKills ?? 0).toLocaleString()} / 1,000 · ${save.gold.toLocaleString()} / 25,000G`;
       default:
         return '';
     }
@@ -425,12 +371,40 @@ export const Lobby: React.FC<LobbyProps> = ({
           <div className="px-3 py-1.5 bg-[#0e131b] border-[3px] border-[#11131a] shadow-[inset_0_0_0_2px_#d97706] text-[#fde047] text-sm tabular-nums whitespace-nowrap pixel-text-outline-sm">
             {save.gold.toLocaleString()} G
           </div>
-          <button
-            onClick={openBackupModal}
-            className="pixel-btn bg-[#1c2432] text-[#fef3c7] px-2.5 py-1.5 text-xs whitespace-nowrap cursor-pointer"
-          >
-            💾 백업
-          </button>
+          {cloudUser ? (
+            <div className="flex items-center gap-1.5 bg-[#0e131b] border-[3px] border-[#11131a] shadow-[inset_0_0_0_2px_#38bdf8] px-2 py-1">
+              {cloudUser.photoURL && (
+                <img
+                  src={cloudUser.photoURL}
+                  alt={cloudUser.displayName}
+                  className="w-5 h-5 border border-[#11131a] object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              )}
+              <span className="text-[11px] text-[#e0f2fe] max-w-[96px] truncate whitespace-nowrap">
+                {cloudUser.displayName}
+              </span>
+              <button
+                onClick={onGoogleSignOut}
+                title="로그아웃"
+                aria-label="구글 로그아웃"
+                className="text-[#94a3b8] hover:text-[#fca5a5] p-0.5 cursor-pointer"
+              >
+                <LogOut size={13} />
+              </button>
+            </div>
+          ) : (
+            <button
+              disabled={authBusy}
+              onClick={onGoogleSignIn}
+              className="pixel-btn bg-[#f8fafc] text-[#11131a] px-2.5 py-1.5 text-xs whitespace-nowrap flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <span className="inline-flex items-center justify-center w-4 h-4 bg-[#2563eb] text-white text-[10px] font-bold border border-[#11131a]">
+                G
+              </span>
+              {authBusy ? '로그인 중...' : '구글 계정으로 로그인'}
+            </button>
+          )}
           <button
             onClick={() => {
               soundEngine.playClick();
@@ -473,7 +447,7 @@ export const Lobby: React.FC<LobbyProps> = ({
         {/* TAB 1: SLIME LAB */}
         {tab === 'slimes' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left: 8 Slimes Grid */}
+            {/* Left: 12 Slimes Grid */}
             <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3.5">
               {SLIMES.map((s) => {
                 const unlocked = save.unlockedSlimes.includes(s.id);
@@ -634,7 +608,6 @@ export const Lobby: React.FC<LobbyProps> = ({
                       onClick={() => {
                         soundEngine.playClick();
                         onUpdateSave({ ...save, selectedSlime: activeSlimeDef.id });
-                        coopPeer.updateMySlime(activeSlimeDef.id);
                       }}
                       className={`pixel-btn flex-1 py-3 text-sm cursor-pointer ${
                         save.selectedSlime === activeSlimeDef.id
@@ -868,8 +841,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   stageId={currentStage.id}
                   difficulty={currentDiff.id}
                   slimeId={selectedSlimeDef.id}
-                  partyMembers={inCoopRoom ? partyMembers : undefined}
-                  lowSpec={save.settings.lowSpecMode}
+                  partyMembers={coopStatus.role !== 'solo' ? coopStatus.members : undefined}
                 />
                 {/* Crisp top corner stage & difficulty chips */}
                 <div className="absolute top-2 left-2 px-1.5 py-0.5 bg-[#11131a]/85 border-2 border-[#facc15] text-[#fef08a] text-[10px]">
@@ -882,9 +854,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   {currentDiff.label}
                 </div>
                 <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] px-1.5 py-0.5 bg-[#11131a]/80 border border-[#334155]">
-                  <span className="text-[#f8fafc]">
-                    {inCoopRoom ? `${partyMembers.length}인 파티 대기 중` : selectedSlimeDef.name}
-                  </span>
+                  <span className="text-[#f8fafc]">{selectedSlimeDef.name}</span>
                   <span className="text-[#facc15] tabular-nums">골드 {currentDiff.goldMult}x</span>
                 </div>
               </div>
@@ -950,17 +920,15 @@ export const Lobby: React.FC<LobbyProps> = ({
                 </div>
               )}
 
-              {!inCoopRoom && (
-                <button
-                  onClick={() => handleLaunch('solo')}
-                  className={`pixel-btn w-full py-3.5 text-base flex items-center justify-center gap-2 cursor-pointer ${
-                    deckComplete ? 'bg-[#22c55e] text-[#052e16]' : 'bg-[#334155] text-[#cbd5e1]'
-                  }`}
-                >
-                  <Swords size={18} />
-                  {deckComplete ? '솔로 출격 (SOLO)' : '스킬 편성 필요 (출격 불가)'}
-                </button>
-              )}
+              <button
+                onClick={() => handleLaunch('solo')}
+                className={`pixel-btn w-full py-3.5 text-base flex items-center justify-center gap-2 cursor-pointer ${
+                  deckComplete ? 'bg-[#22c55e] text-[#052e16]' : 'bg-[#334155] text-[#cbd5e1]'
+                }`}
+              >
+                <Swords size={18} />
+                {deckComplete ? '솔로 출격 (SOLO)' : '스킬 편성 필요 (출격 불가)'}
+              </button>
 
               {/* Co-op Multiplayer Section */}
               <div
@@ -1017,24 +985,16 @@ export const Lobby: React.FC<LobbyProps> = ({
                     </div>
                     <div className="flex flex-col gap-1.5 border-t border-b border-[#252f4a] py-2">
                       <div className="text-[#e2e8f0] flex items-center justify-between text-[11px] tabular-nums">
-                        <span>파티원 ({partyMembers.length}/4)</span>
-                        {connectedGuests.length > 0 && (
-                          <span className={allGuestsReady ? 'text-[#4ade80]' : 'text-[#fbbf24]'}>
-                            준비 {connectedGuests.filter((g) => g.isReady).length}/{connectedGuests.length}
+                        <span>파티원 ({coopStatus.members.length}/4)</span>
+                        {coopStatus.totalGuestCount > 0 && (
+                          <span className={coopStatus.allGuestsReady ? 'text-[#4ade80]' : 'text-[#fbbf24]'}>
+                            준비 {coopStatus.readyGuestCount}/{coopStatus.totalGuestCount}
                           </span>
                         )}
                       </div>
-                      <div className="px-2 py-1 bg-[#1e1b4b] border border-[#6366f1] text-[10px] text-[#e0e7ff] flex flex-wrap items-center justify-between gap-1 tabular-nums">
-                        <span className="text-[#fde047]">
-                          👥 {partyScaling.partyCount}인 협동 보정: 적 HP {partyScaling.enemyHpMult.toFixed(2)}x
-                        </span>
-                        <span className="text-[#a5b4fc]">
-                          DMG {partyScaling.enemyDmgMult.toFixed(2)}x · 스폰 {partyScaling.spawnCountMult.toFixed(1)}x
-                        </span>
-                      </div>
-                      {partyMembers.map((m) => (
+                      {coopStatus.members.map((m) => (
                         <div
-                          key={m.id ?? m.peerId}
+                          key={m.peerId}
                           className="flex items-center justify-between gap-2 px-2 py-1 bg-[#141a29] border border-[#252f4a] text-[11px]"
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -1066,21 +1026,21 @@ export const Lobby: React.FC<LobbyProps> = ({
 
                     {coopStatus.role === 'host' && (
                       <button
-                        disabled={!coopStatus.connected || !allGuestsReady || !deckComplete}
-                        onClick={() => handleStartGame('host')}
-                        className={`pixel-btn w-full py-2.5 text-sm ${
-                          coopStatus.connected && allGuestsReady && deckComplete
-                            ? 'bg-[#facc15] text-[#11131a] pixel-selected-gold cursor-pointer'
-                            : 'bg-[#334155] text-[#94a3b8] opacity-60 cursor-not-allowed'
+                        disabled={!coopStatus.connected || !coopStatus.allGuestsReady || !deckComplete}
+                        onClick={() => handleLaunch('host')}
+                        className={`pixel-btn w-full py-2.5 text-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                          coopStatus.connected && coopStatus.allGuestsReady && deckComplete
+                            ? 'bg-[#facc15] text-[#11131a] pixel-selected-gold'
+                            : 'bg-[#334155] text-[#cbd5e1]'
                         }`}
                       >
                         {!deckComplete
                           ? '스킬 편성 완료 필요'
-                          : !coopStatus.connected || connectedGuests.length < 1
+                          : !coopStatus.connected
                             ? '동료 접속 대기 중...'
-                            : !allGuestsReady
-                              ? `팀원 준비 대기 중... (${connectedGuests.filter((g) => g.isReady).length}/${connectedGuests.length})`
-                              : '⚔️ 멀티 출격 시작'}
+                            : !coopStatus.allGuestsReady
+                              ? `팀원 준비 대기 중... (${coopStatus.readyGuestCount}/${coopStatus.totalGuestCount})`
+                              : '⚔️ 멀티 출격 시작!'}
                       </button>
                     )}
                     {coopStatus.role === 'guest' && (
@@ -1111,33 +1071,12 @@ export const Lobby: React.FC<LobbyProps> = ({
                         </div>
                       </div>
                     )}
-                    <div className={`grid gap-2 ${coopStatus.role === 'host' ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playClick();
-                          coopPeer.disconnect();
-                        }}
-                        className="pixel-btn w-full py-1.5 bg-[#334155] text-[#f1f5f9] text-xs cursor-pointer"
-                      >
-                        🚪 나만 나가기
-                      </button>
-                      {coopStatus.role === 'host' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playPlayerHurt();
-                            coopPeer.disbandAndDisconnect('방장', () => {
-                              setDisbandBanner('방장이 파티를 해산하여 모두 로비로 이동했습니다.');
-                              window.setTimeout(() => setDisbandBanner(null), 5500);
-                            });
-                          }}
-                          className="pixel-btn w-full py-1.5 bg-[#b91c1c] text-[#fefce8] text-xs cursor-pointer"
-                        >
-                          💥 함께 나가기
-                        </button>
-                      )}
-                    </div>
+                    <button
+                      onClick={() => coopPeer.disconnect()}
+                      className="pixel-btn w-full py-1.5 bg-[#334155] text-[#f1f5f9] text-xs cursor-pointer"
+                    >
+                      연결 종료
+                    </button>
                   </div>
                 )}
 
@@ -1170,17 +1109,9 @@ export const Lobby: React.FC<LobbyProps> = ({
         )}
       </main>
 
-      {disbandBanner && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[65] px-5 py-2.5 bg-[#7f1d1d] border-[4px] border-[#fde047] text-[#fefce8] text-sm pixel-text-outline-sm flex items-center gap-3">
-          <span>💥 {disbandBanner}</span>
-          <button
-            type="button"
-            onClick={() => setDisbandBanner(null)}
-            className="text-[#fde047] cursor-pointer text-xs"
-            aria-label="닫기"
-          >
-            ✕
-          </button>
+      {authNotice && (
+        <div className="fixed top-20 right-6 z-[65] max-w-sm px-4 py-2.5 bg-[#0f172a] border-[3px] border-[#38bdf8] shadow-[0_4px_0_#11131a] text-[#e0f2fe] text-xs leading-snug">
+          ☁️ {authNotice}
         </div>
       )}
 
@@ -1204,88 +1135,17 @@ export const Lobby: React.FC<LobbyProps> = ({
               덱: 액티브 {save.deckActives.length}/{DECK_ACTIVE_LIMIT} · 패시브 {save.deckPassives.length}/{DECK_PASSIVE_LIMIT}
             </span>
           </div>
-          {inCoopRoom ? (
-            <button
-              onClick={() => {
-                soundEngine.playClick();
-                setTab('deploy');
-              }}
-              className="pixel-btn px-6 py-2 text-sm cursor-pointer whitespace-nowrap bg-[#0284c7] text-[#fefce8]"
-            >
-              출격 대기실 ({partyMembers.length}/4) →
-            </button>
-          ) : (
-            <button
-              onClick={() => handleStartGame('solo')}
-              className={`pixel-btn px-6 py-2 text-sm cursor-pointer whitespace-nowrap ${
-                deckComplete ? 'bg-[#16a34a] text-[#fefce8]' : 'bg-[#7f1d1d] text-[#fecaca]'
-              }`}
-            >
-              {deckComplete ? '바로 솔로 출격' : '스킬 편성 미완료'}
-            </button>
-          )}
+          <button
+            onClick={() => handleLaunch('solo')}
+            className={`pixel-btn px-6 py-2 text-sm cursor-pointer whitespace-nowrap ${
+              deckComplete ? 'bg-[#16a34a] text-[#fefce8]' : 'bg-[#7f1d1d] text-[#fecaca]'
+            }`}
+          >
+            {deckComplete ? '바로 솔로 출격' : '스킬 편성 미완료'}
+          </button>
         </footer>
       )}
 
-      {/* Save Backup / Restore Modal */}
-      {backupOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="pixel-panel w-full max-w-xl p-6 flex flex-col gap-4">
-            <div className="flex items-center justify-between border-b-2 border-[#252f4a] pb-3">
-              <h2 className="text-lg text-[#facc15]">💾 세이브 코드 백업 / 불러오기</h2>
-              <button
-                onClick={() => setBackupOpen(false)}
-                className="text-[#94a3b8] hover:text-white cursor-pointer"
-                aria-label="닫기"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-[#cbd5e1]">현재 내 세이브 코드 (다른 PC에 붙여넣어 이어하기)</span>
-                <button
-                  onClick={handleCopyCode}
-                  className="pixel-btn px-3 py-1 bg-[#0284c7] text-white text-xs flex items-center gap-1 cursor-pointer"
-                >
-                  {copied ? <Check size={13} /> : <Copy size={13} />}
-                  {copied ? '복사됨!' : '코드 복사'}
-                </button>
-              </div>
-              <textarea
-                readOnly
-                value={exportCode}
-                rows={3}
-                className="w-full pixel-input p-2.5 text-xs text-[#93c5fd] break-all"
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <span className="text-xs text-[#cbd5e1]">세이브 코드 불러오기 (SS1:... 붙여넣기)</span>
-              <textarea
-                value={importInput}
-                onChange={(e) => setImportInput(e.target.value)}
-                rows={3}
-                placeholder="여기에 백업한 세이브 코드를 붙여넣으세요..."
-                className="w-full pixel-input p-2.5 text-xs text-[#f8fafc] break-all"
-              />
-              <button
-                onClick={handleImportCode}
-                className="pixel-btn py-2.5 bg-[#eab308] text-[#11131a] text-sm cursor-pointer"
-              >
-                코드 검증 및 덮어쓰기 불러오기
-              </button>
-            </div>
-
-            {backupMsg && (
-              <div className={`text-xs ${backupMsg.ok ? 'text-[#4ade80]' : 'text-[#fb7185]'}`}>
-                {backupMsg.text}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
       <SettingsModal
         open={settingsOpen}
         muted={save.muted}
@@ -1315,6 +1175,7 @@ export const Lobby: React.FC<LobbyProps> = ({
           onUnlockAll={handleQaUnlockAll}
           onAddGold={handleQaAddGold}
           onUnlockAllShopSkills={handleQaUnlockAllShopSkills}
+          onGlobalWipe={onGlobalWipe}
         />
       )}
     </div>

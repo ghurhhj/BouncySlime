@@ -6,11 +6,16 @@ export type SlimeId =
   | 'golem'
   | 'mirror'
   | 'necro'
-  | 'mecha';
+  | 'mecha'
+  | 'vampire'
+  | 'ninja'
+  | 'thunder'
+  | 'chrono'
+  | 'majin';
 
 export type DifficultyId = 'EASY' | 'NORMAL' | 'HARD' | 'NIGHTMARE';
 
-export type StageId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type StageId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 
 export type ActiveSkillId =
   | 'slimeVortex'
@@ -56,10 +61,16 @@ export interface SaveStats {
   stage1BossHalfHpClear: boolean;
   stage2BossLowHitClear: boolean;
   stage3BossClear: boolean;
+  golemBoss10sClear: boolean;
+  vampireNoHealClear: boolean;
+  ninjaStage4LowHitClear: boolean;
+  frostQueenClear: boolean;
+  voidBossClear: boolean;
   projectilesEvadedOrDestroyed: number;
   fallenKnightsDefeated: number;
   totalKills: number;
   totalRuns: number;
+  maxRunKills: number;
 }
 
 export interface GameSettings {
@@ -67,7 +78,6 @@ export interface GameSettings {
   sfxVolume: number; // 0..100
   screenShake: boolean;
   showDamageNumbers: boolean;
-  lowSpecMode: boolean;
 }
 
 export interface SaveData {
@@ -86,6 +96,7 @@ export interface SaveData {
   skillDuplicates: Partial<Record<SkillId, number>>;
   deckActives: ActiveSkillId[];
   deckPassives: PassiveSkillId[];
+  lastResetAck?: number;
 }
 
 export interface SlimeEvolutionInfo {
@@ -230,7 +241,25 @@ export type EnemyArchetype =
   | 'boss3'
   | 'bossFrost'
   | 'boss4'
-  | 'bossVoid';
+  | 'bossVoid'
+  | 'clockGuard'
+  | 'steamFlamer'
+  | 'sawDrone'
+  | 'abyssalSpearman'
+  | 'electricJelly'
+  | 'tentacleShaman'
+  | 'vampireKnight'
+  | 'gargoyle'
+  | 'bloodMage'
+  | 'nebulaGuardian'
+  | 'starJudge'
+  | 'primalChaos'
+  | 'bloodCrystal'
+  | 'astralAvatar'
+  | 'bossClock'
+  | 'bossAbyss'
+  | 'bossBlood'
+  | 'bossAstra';
 
 export interface StageEnemySpec {
   type: EnemyArchetype;
@@ -309,6 +338,11 @@ export interface PlayerState {
   rockBlasts: number;
   mirrorReflections: number;
   wraithsRaised: number;
+  vampireLifesteal?: number;
+  ninjaCrits?: number;
+  thunderShocks?: number;
+  chronoDistortKills?: number;
+  absorptionStacks?: number;
   wobblePhase: number;
 }
 
@@ -355,6 +389,7 @@ export interface EnemyEntity {
   despawnTimer?: number;
   isShadowClone?: boolean;
   isMiniShroom?: boolean;
+  targetPlayerId?: string;
 }
 
 export type ProjectileKind =
@@ -392,7 +427,14 @@ export type ProjectileKind =
   | 'iceArrow'
   | 'voidOrb'
   | 'magmaSpark'
-  | 'bossIceLance';
+  | 'bossIceLance'
+  | 'bloodBat'
+  | 'shuriken'
+  | 'ballLightning'
+  | 'sawblade'
+  | 'waterBolt'
+  | 'bloodOrb'
+  | 'starShard';
 
 export interface ProjectileEntity {
   id: number;
@@ -461,7 +503,14 @@ export type HazardKind =
   | 'gravityHammerSlam'
   | 'healingRingPulse'
   | 'solarCrossLaser'
-  | 'radiantNova';
+  | 'radiantNova'
+  | 'chronoField'
+  | 'tidalWave'
+  | 'whirlpool'
+  | 'steamVent'
+  | 'orbitalBeam'
+  | 'supernovaSafe'
+  | 'majinPunch';
 
 export interface HazardZone {
   id: number;
@@ -585,7 +634,6 @@ export interface GameResult {
 }
 
 export interface LobbyMemberInfo {
-  id?: string;
   peerId: string;
   nickname: string;
   slimeId: SlimeId;
@@ -656,15 +704,6 @@ export interface CoopProjSnapshot {
   fe: number; // fromEnemy
 }
 
-export interface CoopDropSnapshot {
-  id: number;
-  k: 'xp' | 'gold' | 'bigGold' | 'heal';
-  x: number;
-  y: number;
-  v: number;
-  m?: number; // 1 if magnetized
-}
-
 export interface TreasureChestEntity {
   id: number;
   x: number;
@@ -682,20 +721,18 @@ export type CoopMessage =
   | { type: 'join_info'; peerId?: string; slimeId: SlimeId; name: string; isReady?: boolean }
   | { type: 'lobby_update'; peerId: string; slimeId: SlimeId; isReady: boolean; nickname: string }
   | { type: 'lobby_roster'; members: LobbyMemberInfo[] }
-  | { type: 'start_game'; stageId: StageId; difficulty: DifficultyId; hostSlime: SlimeId; partyCount?: number }
+  | { type: 'start_game'; stageId: StageId; difficulty: DifficultyId; hostSlime: SlimeId }
   | {
       type: 'world_snap';
       time: number;
       bossSummoned: boolean;
       wraithSwarm: boolean;
-      revivesRemaining?: number;
       altarX?: number;
       altarY?: number;
       altarCharge?: number;
       chests?: TreasureChestEntity[];
       chestsOpened?: number;
       magnets?: MapMagnetEntity[];
-      drops?: CoopDropSnapshot[];
       enemies: CoopEnemySnapshot[];
       projs: CoopProjSnapshot[];
       hostPlayer: RemotePlayerState;
@@ -703,19 +740,10 @@ export type CoopMessage =
     }
   | { type: 'guest_state'; player: RemotePlayerState }
   | { type: 'guest_damage_enemy'; enemyId: number; amount: number; crit: boolean; mark?: boolean }
-  | { type: 'collect_drop'; dropId: number; collectorId: string }
-  | {
-      type: 'drop_claimed';
-      dropId: number;
-      collectorId: string;
-      kind: 'xp' | 'gold' | 'bigGold' | 'heal';
-      value: number;
-    }
   | { type: 'guest_summon_boss' }
   | { type: 'guest_open_chest'; chestId: number; nickname: string }
   | { type: 'chest_opened'; chestId: number; nickname: string; totalOpened: number; goldReward: number }
-  | { type: 'revive_tick'; targetId: string; dt: number; reviverNickname?: string }
-  | { type: 'revive_complete'; targetId: string; reviverNickname: string; revivesRemaining: number }
-  | { type: 'RETURN_TO_LOBBY_KEEP_PARTY'; hostNickname?: string }
-  | { type: 'disband_room'; hostNickname: string }
-  | { type: 'stage_end'; victory: boolean };
+  | { type: 'revive_tick'; targetId: string; dt: number }
+  | { type: 'stage_end'; victory: boolean }
+  | { type: 'ping'; t: number }
+  | { type: 'pong'; t: number };

@@ -285,6 +285,75 @@ export const BossLivePreviewCanvas: React.FC<BossLivePreviewCanvasProps> = ({
           }
           addText(bx, by - 44, '그림자 분신 2기!', '#fb7185');
         }
+      } else if (bossType === 'bossClock') {
+        if (patternIndex === 0) {
+          const base = (crossAlt++ % 2) * 0.4;
+          telegraphs.push({ kind: 'solarBeam', x: bx, y: by, r: 220, angle: base, width: 14, timer: 0.7, maxTimer: 0.7, color: '#fde047' });
+          telegraphs.push({ kind: 'solarBeam', x: bx, y: by, r: 220, angle: base + Math.PI / 2, width: 14, timer: 0.7, maxTimer: 0.7, color: '#f59e0b' });
+          addText(bx, by - 44, '시계바늘 레이저!', '#fde047');
+        } else if (patternIndex === 1) {
+          for (let k = 0; k < 8; k++) {
+            const a = (k * Math.PI * 2) / 8;
+            projs.push({ kind: 'magma', x: bx, y: by, vx: Math.cos(a) * 165, vy: Math.sin(a) * 165, r: 7, color: '#fbbf24', life: 1.9 });
+          }
+          addText(bx, by - 44, '8방향 톱니 버스트!', '#fde047');
+        } else {
+          telegraphs.push({ kind: 'dashLine', x: bx, y: by, x2: px, y2: py, r: 0, angle: 0, width: 28, timer: 0.6, maxTimer: 0.6, color: '#fb923c' });
+          dashTarget = { x: Math.min(230, px), y: by };
+          dashProgress = 0;
+          addText(bx, by - 44, '증기 과부하 돌진!', '#e2e8f0');
+        }
+      } else if (bossType === 'bossAbyss') {
+        if (patternIndex === 0) {
+          telegraphs.push({ kind: 'dashLine', x: bx, y: by, x2: 310, y2: py, r: 0, angle: 0, width: 46, timer: 0.7, maxTimer: 0.7, color: '#2dd4bf' });
+          addText(bx, by - 44, '해일 쓸기!', '#5eead4');
+        } else if (patternIndex === 1) {
+          telegraphs.push({ kind: 'singularity', x: px - 20, y: py, r: 76, angle: 0, width: 0, timer: 1.8, maxTimer: 1.8, color: '#14b8a6' });
+          addText(px - 20, py - 34, '심해 소용돌이!', '#5eead4');
+        } else {
+          for (let k = 0; k < 5; k++) {
+            telegraphs.push({ kind: 'lightSpear', x: 160 + k * 28, y: 80 + (k % 2) * 78, r: 28, angle: 0, width: 0, timer: 0.5 + k * 0.14, maxTimer: 0.5 + k * 0.14, color: '#38bdf8' });
+          }
+          addText(px, py - 30, '심해 낙뢰 폭격!', '#7dd3fc');
+        }
+      } else if (bossType === 'bossBlood') {
+        if (patternIndex === 0) {
+          for (let k = 0; k < 3; k++) {
+            telegraphs.push({ kind: 'dashLine', x: bx, y: 78 + k * 42, x2: 280, y2: 160 - k * 38, r: 0, angle: 0, width: 20, timer: 0.5 + k * 0.12, maxTimer: 0.5 + k * 0.12, color: '#f43f5e' });
+          }
+          addText(bx, by - 44, '박쥐 회오리 돌진!', '#fda4af');
+        } else if (patternIndex === 1) {
+          const base = (crossAlt++ % 2) * (Math.PI / 4);
+          for (const a of [base, base + Math.PI / 2]) {
+            telegraphs.push({ kind: 'solarBeam', x: bx, y: by, r: 240, angle: a, width: 18, timer: 0.6, maxTimer: 0.6, color: '#f43f5e' });
+          }
+          addText(bx, by - 44, '십자 핏빛 창!', '#fb7185');
+        } else {
+          minions = [];
+          for (let k = 0; k < 4; k++) {
+            const a = (k * Math.PI) / 2;
+            minions.push({ type: 'bloodCrystal', x: bx + Math.cos(a) * 54, y: by + Math.sin(a) * 44, vx: 0, vy: 0, life: 2.5 });
+          }
+          addText(bx, by - 44, '혈월 결속 수정!', '#fda4af');
+        }
+      } else if (bossType === 'bossAstra') {
+        if (patternIndex === 0) {
+          for (let k = 0; k < 5; k++) {
+            const a = (k * Math.PI * 2) / 5;
+            telegraphs.push({ kind: 'solarBeam', x: 180, y: 120, r: 200, angle: a, width: 12, timer: 0.7, maxTimer: 0.7, color: '#fef08a' });
+          }
+          addText(180, 62, '별자리 궤도 광선!', '#fef08a');
+        } else if (patternIndex === 1) {
+          telegraphs.push({ kind: 'radiantNova', x: bx, y: by, r: 155, angle: 0, width: 0, timer: 1.6, maxTimer: 1.6, color: '#f0abfc' });
+          telegraphs.push({ kind: 'singularity', x: px, y: py, r: 42, angle: 0, width: 0, timer: 1.6, maxTimer: 1.6, color: '#4ade80' });
+          addText(px, py - 28, '안전 원!', '#86efac');
+        } else {
+          minions = [];
+          for (let k = 0; k < 3; k++) {
+            minions.push({ type: 'astralAvatar', x: bx + 26, y: 74 + k * 48, vx: 40, vy: 0, life: 2.4 });
+          }
+          addText(bx, by - 44, '별빛 화신 3기!', '#fde047');
+        }
       } else {
         // Boss 7: 태양의 심판관 세라핌
         if (patternIndex === 0) {

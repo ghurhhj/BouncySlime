@@ -356,6 +356,126 @@ export const SkillLivePreviewCanvas: React.FC<SkillLivePreviewCanvasProps> = ({
               hitIds: [],
             });
           }
+        } else if (sid === 'vampire') {
+          castCd = Math.max(0.45, 1.1 * cdMult);
+          const cnt = Math.min(8, (level >= 10 ? 5 : 2) * (demoEvo === 3 ? 2 : 1));
+          for (let i = 0; i < cnt; i++) {
+            const sp = (i - (cnt - 1) / 2) * 0.24;
+            projs.push({
+              kind: 'manaBolt',
+              x: px + 14,
+              y: py,
+              vx: Math.cos(ang + sp) * 240,
+              vy: Math.sin(ang + sp) * 240,
+              r: 6,
+              color: '#f43f5e',
+              life: 1.35,
+              maxLife: 1.35,
+              dmg: Math.round(16 * dmgMult),
+              hitIds: [],
+            });
+          }
+          addText(px, py - 24, '+흡혈!', '#fb7185');
+        } else if (sid === 'ninja') {
+          castCd = Math.max(0.28, 0.65 * cdMult);
+          const cnt = Math.min(8, level >= 10 ? 6 : 3);
+          for (let i = 0; i < cnt; i++) {
+            const sp = (i - (cnt - 1) / 2) * 0.16;
+            projs.push({
+              kind: 'sickle',
+              x: px + 14,
+              y: py,
+              vx: Math.cos(ang + sp) * 350,
+              vy: Math.sin(ang + sp) * 350,
+              r: 6,
+              color: '#e2e8f0',
+              life: 0.95,
+              maxLife: 0.95,
+              dmg: Math.round(12 * dmgMult),
+              spin: 0,
+              hitIds: [],
+            });
+          }
+        } else if (sid === 'thunder') {
+          castCd = Math.max(0.65, 1.6 * cdMult);
+          projs.push({
+            kind: 'orb',
+            x: px + 14,
+            y: py,
+            vx: Math.cos(ang) * 180,
+            vy: Math.sin(ang) * 180,
+            r: 12,
+            color: '#facc15',
+            life: 1.4,
+            maxLife: 1.4,
+            dmg: Math.round(14 * dmgMult),
+            hitIds: [],
+          });
+          hazards.push({
+            kind: 'explosion',
+            x: target.x,
+            y: target.y,
+            r: 8,
+            maxR: 48,
+            color: '#38bdf8',
+            life: 0.32,
+            maxLife: 0.32,
+            tick: 0,
+            dmg: Math.round(35 * dmgMult),
+          });
+        } else if (sid === 'chrono') {
+          castCd = Math.max(1.2, 2.2 * cdMult);
+          const rad = demoEvo === 3 ? 82 : 64;
+          hazards.push({
+            kind: 'vortex',
+            x: 205,
+            y: 112,
+            r: rad,
+            maxR: rad,
+            color: '#14b8a6',
+            life: 1.8,
+            maxLife: 1.8,
+            tick: 0,
+            dmg: Math.round(15 * dmgMult),
+          });
+          addText(205, 82, '감속 -60%', '#fde047');
+        } else if (sid === 'majin') {
+          const punchDmg =
+            level <= 10
+              ? Math.round(32 + (level - 1) * ((95 - 32) / 9))
+              : Math.round(95 * Math.pow(1.12, level - 10));
+          castCd = Math.max(0.45, level <= 10 ? 1.05 - (level - 1) * ((1.05 - 0.65) / 9) : 0.65);
+          if (sfxRef.current) soundEngine.playPunchImpact();
+          const dist = Math.hypot(target.x - px, target.y - py);
+          hazards.push({
+            kind: 'majinPunch',
+            x: px + 8,
+            y: py - 2,
+            r: 0,
+            maxR: dist,
+            angle: ang,
+            width: demoEvo === 3 ? 16 : 12,
+            color: '#f472b6',
+            life: 0.24,
+            maxLife: 0.24,
+            tick: 0,
+            dmg: punchDmg,
+          });
+          hitDummy(target, punchDmg, '#f9a8d4', level >= 50);
+          if (level >= 10) {
+            hazards.push({
+              kind: 'shockwave',
+              x: target.x,
+              y: target.y,
+              r: 6,
+              maxR: 34,
+              color: '#fbcfe8',
+              life: 0.28,
+              maxLife: 0.28,
+              tick: 0,
+              dmg: Math.round(punchDmg * 0.4),
+            });
+          }
         }
         return;
       }
@@ -713,6 +833,39 @@ export const SkillLivePreviewCanvas: React.FC<SkillLivePreviewCanvasProps> = ({
           ctx.moveTo(hz.x, hz.y);
           ctx.lineTo(x2, y2);
           ctx.stroke();
+        } else if (hz.kind === 'majinPunch') {
+          const a = hz.angle ?? 0;
+          const extend = Math.sin(alpha * Math.PI);
+          const len = hz.maxR * Math.min(1, extend * 1.15);
+          const x2 = hz.x + Math.cos(a) * len;
+          const y2 = hz.y + Math.sin(a) * len;
+          // Elastic outline & pink rubber arm
+          ctx.strokeStyle = '#831843';
+          ctx.lineWidth = 10;
+          ctx.beginPath();
+          ctx.moveTo(hz.x, hz.y);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.strokeStyle = '#f472b6';
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(hz.x, hz.y);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          // Oversized pink jelly fist!
+          const fr = hz.width ?? 12;
+          ctx.fillStyle = '#831843';
+          ctx.beginPath();
+          ctx.arc(x2, y2, fr + 2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#f472b6';
+          ctx.beginPath();
+          ctx.arc(x2, y2, fr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fbcfe8';
+          ctx.beginPath();
+          ctx.arc(x2 - 3, y2 - 3, Math.max(3, fr * 0.42), 0, Math.PI * 2);
+          ctx.fill();
         } else if (hz.kind === 'shockwave' || hz.kind === 'explosion' || hz.kind === 'healRing') {
           const rad = hz.r + (hz.maxR - hz.r) * (1 - alpha);
           ctx.globalAlpha = alpha;

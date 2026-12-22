@@ -164,6 +164,30 @@ export const MobLivePreviewCanvas: React.FC<MobLivePreviewCanvasProps> = ({
         mvx = Math.cos(ang) * 280;
         burst(mx, my, '#22d3ee', 10, 95, 3);
         addText(mx, my - 28, '원혼 고속 돌격!', '#67e8f9');
+      } else if (mobType === 'sawDrone' || mobType === 'electricJelly') {
+        zones.push({ x: mx, y: my, r: 52, color: mobType === 'sawDrone' ? '#ef4444' : '#facc15', life: 0.45, maxLife: 0.45, kind: 'ring' });
+        addText(mx, my - 28, mobType === 'sawDrone' ? '자폭 충격!' : '전기 방출!', '#fef08a');
+      } else if (mobType === 'steamFlamer') {
+        for (let k = -1; k <= 1; k++) {
+          const a = ang + k * 0.25;
+          projs.push({ kind: 'fire', x: mx + 14, y: my, vx: Math.cos(a) * 160, vy: Math.sin(a) * 160, r: 7, color: '#fb923c', life: 0.7 });
+        }
+        addText(mx, my - 28, '증기 화염!', '#fed7aa');
+      } else if (mobType === 'tentacleShaman' || mobType === 'bloodMage' || mobType === 'starJudge' || mobType === 'astralAvatar') {
+        const cnt = mobType === 'starJudge' ? 5 : 3;
+        const col = mobType === 'tentacleShaman' ? '#5eead4' : mobType === 'bloodMage' ? '#f43f5e' : '#fde047';
+        for (let k = 0; k < cnt; k++) {
+          const a = ang + (k - (cnt - 1) / 2) * 0.3;
+          projs.push({ kind: 'voidOrb', x: mx + 14, y: my, vx: Math.cos(a) * 175, vy: Math.sin(a) * 175, r: 6, color: col, life: 1.25 });
+        }
+        addText(mx, my - 28, '탄막 사격!', col);
+      } else if (mobType === 'primalChaos') {
+        mx = mx > 110 ? 74 : 158;
+        burst(mx, my, '#38bdf8', 10, 100, 3);
+        addText(mx, my - 28, '혼돈 점멸!', '#f0abfc');
+      } else if (mobType === 'bloodCrystal') {
+        zones.push({ x: mx, y: my, r: 44, color: '#f43f5e', life: 0.7, maxLife: 0.7, kind: 'ring' });
+        addText(mx, my - 28, '생명력 흡수 40/s', '#fda4af');
       } else {
         mvx = Math.cos(ang) * 160;
         addText(mx, my - 26, '근접 돌진!', '#fef08a');

@@ -359,6 +359,16 @@ class SoundEngine {
       this.toneAt(now + i * 0.045, n * 0.5, 'sine', 0.22, 0.035);
     });
   }
+
+  public playPunchImpact(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Elastic rubber stretch whoosh + heavy thwack punch impact!
+    this.toneAt(now, 185, 'sine', 0.14, 0.095, 48);
+    this.toneAt(now, 320, 'square', 0.055, 0.055, 82);
+    this.toneAt(now + 0.015, 110, 'sawtooth', 0.12, 0.05, 36);
+  }
 }
 
 export const soundEngine = new SoundEngine();

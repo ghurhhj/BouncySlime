@@ -145,6 +145,11 @@ const SLIME_OUTLINE_MAP: Record<SlimeId, string> = {
   mirror: '#0369a1',
   necro: '#1e1b4b',
   mecha: '#0f172a',
+  vampire: '#4c0519',
+  ninja: '#09090b',
+  thunder: '#713f12',
+  chrono: '#134e4a',
+  majin: '#831843',
 };
 
 const SLIME_LIQUID_PALETTE: Record<
@@ -159,6 +164,11 @@ const SLIME_LIQUID_PALETTE: Record<
   mirror: { mid: '#e0f2fe', dark: '#38bdf8', light: '#f0f9ff', rimGlow: '#ffffff', outline: '#0369a1' },
   necro: { mid: '#6366f1', dark: '#3730a3', light: '#a5b4fc', rimGlow: '#67e8f9', outline: '#1e1b4b' },
   mecha: { mid: '#cbd5e1', dark: '#64748b', light: '#f1f5f9', rimGlow: '#fbbf24', outline: '#0f172a' },
+  vampire: { mid: '#be123c', dark: '#881337', light: '#e11d48', rimGlow: '#fb7185', outline: '#4c0519' },
+  ninja: { mid: '#334155', dark: '#1e293b', light: '#475569', rimGlow: '#64748b', outline: '#09090b' },
+  thunder: { mid: '#facc15', dark: '#ca8a04', light: '#fde047', rimGlow: '#fef08a', outline: '#713f12' },
+  chrono: { mid: '#0d9488', dark: '#115e59', light: '#2dd4bf', rimGlow: '#5eead4', outline: '#134e4a' },
+  majin: { mid: '#f472b6', dark: '#db2777', light: '#f9a8d4', rimGlow: '#fbcfe8', outline: '#831843' },
 };
 
 // Symmetrical bell-curve / teardrop slime silhouette half-width table for y = 17..40 (24px tall, bottom anchored at y = 40)
@@ -500,15 +510,102 @@ export function drawPixelSlime(ctx: CanvasRenderingContext2D, opts: DrawSlimeOpt
 type GridPxFn = (x: number, y: number, w: number, h: number, col: string) => void;
 
 function drawSlimeBackGear(gx: GridPxFn, slimeId: SlimeId, evoStage: 1 | 2 | 3, time: number): void {
+  // Some slimes show iconic back accessories even at Stage 1 or Stage 2!
+  if (slimeId === 'ninja') {
+    // Stage 1+: Two silver cross-shuriken hilts peeking diagonally behind its back (y = 14..20)
+    gx(5, 14, 2, 6, '#e2e8f0');
+    gx(3, 16, 6, 2, '#cbd5e1');
+    gx(5, 16, 2, 2, '#09090b');
+    gx(41, 14, 2, 6, '#e2e8f0');
+    gx(39, 16, 6, 2, '#cbd5e1');
+    gx(41, 16, 2, 2, '#09090b');
+    if (evoStage === 2) {
+      // Dark violet shadow wisps
+      const w = Math.floor(time * 6) % 2;
+      gx(2, 24 + w, 5, 8, '#581c87');
+      gx(3, 22 + w, 3, 4, '#7e22ce');
+      gx(41, 25 - w, 5, 8, '#581c87');
+      gx(42, 23 - w, 3, 4, '#7e22ce');
+    } else if (evoStage === 3) {
+      // Twin translucent black shadow-clone mini-slimes flanking behind
+      const bob = Math.floor(time * 6) % 2;
+      gx(0, 26 + bob, 7, 10, '#09090b');
+      gx(1, 27 + bob, 5, 2, '#ef4444');
+      gx(41, 28 - bob, 7, 10, '#09090b');
+      gx(42, 29 - bob, 5, 2, '#ef4444');
+    }
+    return;
+  }
+
+  if (slimeId === 'vampire') {
+    // Stage 1+: High-collared obsidian Dracula cape flaring behind top dome
+    gx(5, 13, 10, 12, '#09090b');
+    gx(6, 14, 8, 10, '#18181b');
+    gx(7, 15, 6, 8, '#9f1239');
+    gx(33, 13, 10, 12, '#09090b');
+    gx(34, 14, 8, 10, '#18181b');
+    gx(35, 15, 6, 8, '#9f1239');
+    if (evoStage === 2) {
+      // Stage 2: Small black bat wings
+      const flap = Math.floor(time * 5) % 2;
+      gx(1, 18 + flap, 8, 8, '#09090b');
+      gx(2, 19 + flap, 6, 5, '#18181b');
+      gx(3, 20 + flap, 4, 3, '#9f1239');
+      gx(39, 18 + flap, 8, 8, '#09090b');
+      gx(40, 19 + flap, 6, 5, '#18181b');
+      gx(41, 20 + flap, 4, 3, '#9f1239');
+    } else if (evoStage === 3) {
+      // Stage 3: Wide spread angular crimson bat wings (14px each side!)
+      const flap = Math.floor(time * 6) % 2;
+      // Left wide wing
+      gx(-6, 11 + flap, 15, 4, '#09090b');
+      gx(-4, 15 + flap, 13, 5, '#18181b');
+      gx(-2, 20 + flap, 10, 5, '#18181b');
+      gx(-4, 13 + flap, 11, 3, '#be123c');
+      gx(-2, 17 + flap, 9, 4, '#9f1239');
+      gx(1, 21 + flap, 6, 3, '#be123c');
+      // Right wide wing
+      gx(39, 11 + flap, 15, 4, '#09090b');
+      gx(39, 15 + flap, 13, 5, '#18181b');
+      gx(40, 20 + flap, 10, 5, '#18181b');
+      gx(41, 13 + flap, 11, 3, '#be123c');
+      gx(41, 17 + flap, 9, 4, '#9f1239');
+      gx(41, 21 + flap, 6, 3, '#be123c');
+    }
+    return;
+  }
+
+  if (slimeId === 'majin') {
+    // Stage 1+: Short fluttering purple cape (#7e22ce) behind Majin Slime
+    const sway = Math.floor(time * 5) % 2;
+    gx(2, 24 + sway, 8, 13, '#4c1d95');
+    gx(3, 25 + sway, 6, 11, '#7e22ce');
+    gx(4, 26 + sway, 4, 8, '#9333ea');
+    gx(38, 24 - sway, 8, 13, '#4c1d95');
+    gx(39, 25 - sway, 6, 11, '#7e22ce');
+    gx(40, 26 - sway, 4, 8, '#9333ea');
+    if (evoStage === 3) {
+      // Stage 3: Blazing pink ki-flame aura leaping behind the body!
+      const fl = Math.floor(time * 10) % 2;
+      gx(3, 12 + fl, 6, 18, '#ec4899');
+      gx(4, 9 - fl, 4, 8, '#fbcfe8');
+      gx(39, 12 - fl, 6, 18, '#ec4899');
+      gx(40, 9 + fl, 4, 8, '#fbcfe8');
+      gx(12, 6 + fl, 5, 10, '#f472b6');
+      gx(31, 6 - fl, 5, 10, '#f472b6');
+      gx(20, 3 + fl, 8, 12, '#fbcfe8');
+      gx(22, 1 - fl, 4, 6, '#ffffff');
+    }
+    return;
+  }
+
   if (evoStage !== 3) return;
   if (slimeId === 'goblin') {
     // Two crossed silver dagger hilts visible behind its back
-    // Left dagger hilt & blade peeking out
     gx(5, 16, 2, 10, '#1e293b');
     gx(6, 17, 1, 8, '#e2e8f0');
     gx(4, 15, 5, 2, '#fbbf24');
     gx(5, 11, 2, 4, '#78350f');
-    // Right dagger hilt & blade peeking out
     gx(41, 16, 2, 10, '#1e293b');
     gx(41, 17, 1, 8, '#e2e8f0');
     gx(39, 15, 5, 2, '#fbbf24');
@@ -538,6 +635,53 @@ function drawSlimeBackGear(gx: GridPxFn, slimeId: SlimeId, evoStage: 1 | 2 | 3, 
     gx(25, 6, 12, 3, '#22d3ee');
     gx(23, 8, 7, 2, '#cffafe');
     gx(29, 5, 10, 1, '#ecfeff');
+  } else if (slimeId === 'thunder') {
+    // Grand floating Raijin drum-ring arch with 4 red-tomoe drums!
+    const sp = Math.floor(time * 7) % 2;
+    gx(7, 8, 34, 2, '#713f12');
+    gx(9, 9, 30, 1, sp ? '#fef08a' : '#facc15');
+    gx(3, 14, 2, 15, '#713f12');
+    gx(43, 14, 2, 15, '#713f12');
+    // 4 Raijin drums with red tomoe centers
+    const drums: Array<[number, number]> = [
+      [1, 16],
+      [9, 4],
+      [33, 4],
+      [41, 16],
+    ];
+    for (const [dx, dy] of drums) {
+      gx(dx, dy, 6, 6, '#713f12');
+      gx(dx + 1, dy + 1, 4, 4, '#fef3c7');
+      gx(dx + 2, dy + 2, 2, 2, '#dc2626');
+    }
+    // Crackling lightning arc above
+    gx(22, 1 + sp, 4, 4, '#22d3ee');
+    gx(23, 2 + sp, 2, 2, '#ffffff');
+  } else if (slimeId === 'chrono') {
+    // Slowly rotating golden Roman-numeral clock-face halo behind slime
+    const rot = time * 0.7;
+    const cx = 24;
+    const cy = 20;
+    const r = 20;
+    for (let i = 0; i < 12; i++) {
+      const a = rot + (i * Math.PI * 2) / 12;
+      const hx = Math.round(cx + Math.cos(a) * r);
+      const hy = Math.round(cy + Math.sin(a) * r);
+      if (i % 3 === 0) {
+        // Major Roman-numeral ticks (XII, III, VI, IX)
+        gx(hx - 1, hy - 1, 3, 3, '#fde047');
+        gx(hx, hy, 1, 1, '#fef9c3');
+      } else {
+        gx(hx, hy, 2, 2, '#d97706');
+      }
+    }
+    // Connecting faint ring
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI * 2) / 16;
+      const hx = Math.round(cx + Math.cos(a) * (r - 2));
+      const hy = Math.round(cy + Math.sin(a) * (r - 2));
+      gx(hx, hy, 1, 1, '#b45309');
+    }
   }
 }
 
@@ -863,6 +1007,171 @@ function drawSlimeHeadgearAndGear(
         gx(42, 16, 5, 6, '#475569');
         gx(44, 17, 3, 2, '#38bdf8');
       }
+      break;
+    }
+
+    case 'vampire': {
+      // High-collared obsidian-black Dracula cape flaring out at sides (#18181b outer, #9f1239 crimson lining)
+      gx(3, 21, 7, 16, '#09090b');
+      gx(4, 22, 5, 14, '#18181b');
+      gx(6, 23, 2, 12, '#9f1239');
+      gx(38, 21, 7, 16, '#09090b');
+      gx(39, 22, 5, 14, '#18181b');
+      gx(40, 23, 2, 12, '#9f1239');
+      // Crisp crimson inner collar rim
+      gx(9, 21, 3, 2, '#9f1239');
+      gx(36, 21, 3, 2, '#9f1239');
+      // Two tiny white pixel fangs (#ffffff, 2x3px) along lower front rim (y = 33..36)
+      gx(19, 33, 2, 3, '#ffffff');
+      gx(27, 33, 2, 3, '#ffffff');
+      // Subtle crimson cape clasp
+      gx(22, 32, 4, 2, '#fbbf24');
+      if (evoStage >= 2) {
+        // Ruby brooch pin
+        gx(23, 32, 2, 2, '#f43f5e');
+      }
+      if (evoStage === 3) {
+        // Ruby-studded crimson spike crown (y = 9..15)
+        gx(14, 13, 20, 4, '#4c0519');
+        gx(15, 14, 18, 2, '#be123c');
+        gx(15, 9, 3, 5, '#e11d48');
+        gx(22, 8, 4, 6, '#f43f5e');
+        gx(30, 9, 3, 5, '#e11d48');
+        gx(16, 10, 1, 2, '#fda4af');
+        gx(23, 9, 2, 2, '#ffe4e6');
+        gx(31, 10, 1, 2, '#fda4af');
+        gx(23, 14, 2, 2, '#ffffff');
+      }
+      break;
+    }
+
+    case 'ninja': {
+      // Dark shinobi cloth hood wrapping upper dome
+      gx(11, 14, 26, 6, '#09090b');
+      gx(12, 15, 24, 4, '#1e293b');
+      // Bright crimson forehead headband (#ef4444, y = 19..22)
+      gx(10, 19, 28, 3, '#7f1d1d');
+      gx(11, 19, 26, 2, '#ef4444');
+      // Stage 1: steel forehead plate; Stage 2+: gold forehead plate (#fbbf24)
+      gx(19, 18, 10, 4, '#09090b');
+      gx(20, 19, 8, 2, evoStage >= 2 ? '#fbbf24' : '#cbd5e1');
+      if (evoStage >= 2) {
+        gx(21, 19, 2, 1, '#fef08a');
+      }
+      // Two 5px fluttering red ribbon tails trailing behind the right side
+      const wave = Math.floor(time * 7) % 2;
+      gx(38, 19 + wave, 5, 2, '#ef4444');
+      gx(42, 21 - wave, 5, 2, '#dc2626');
+      gx(39, 22 - wave, 5, 1, '#f87171');
+      if (evoStage === 3) {
+        // Shadow assassin crest horns
+        gx(16, 12, 2, 6, '#cbd5e1');
+        gx(30, 12, 2, 6, '#cbd5e1');
+        gx(22, 13, 4, 4, '#ef4444');
+      }
+      break;
+    }
+
+    case 'thunder': {
+      // Fluffy dark storm-cloud hat (#475569 / #94a3b8, y = 11..16)
+      gx(9, 12, 30, 5, '#1e293b');
+      gx(10, 12, 28, 4, '#475569');
+      gx(13, 10, 9, 4, '#94a3b8');
+      gx(25, 11, 9, 4, '#94a3b8');
+      gx(11, 14, 26, 2, '#334155');
+      // Copper lightning-rod antenna (#ea580c) tipped with glowing cyan spark (#22d3ee)
+      gx(23, 5, 2, 7, '#ea580c');
+      const sp = Math.floor(time * 10) % 2;
+      gx(22, 3 + sp, 4, 3, '#22d3ee');
+      gx(23, 4 + sp, 2, 1, '#ffffff');
+      // Crackling cyan-white electric pixels along lower rim
+      gx(9, 34 + sp, 3, 2, '#22d3ee');
+      gx(16, 37 - sp, 2, 2, '#ffffff');
+      gx(30, 36 + sp, 3, 2, '#22d3ee');
+      gx(37, 34 - sp, 2, 2, '#ffffff');
+      if (evoStage >= 2) {
+        // Two jagged yellow lightning horns sprouting from the cloud hat
+        gx(13, 7, 3, 5, '#facc15');
+        gx(11, 5, 3, 3, '#fef08a');
+        gx(32, 7, 3, 5, '#facc15');
+        gx(34, 5, 3, 3, '#fef08a');
+      }
+      break;
+    }
+
+    case 'chrono': {
+      // Interlocking brass clockwork gears (#d97706) at lower sides
+      gx(4, 27, 6, 6, '#78350f');
+      gx(5, 28, 4, 4, '#d97706');
+      gx(6, 29, 2, 2, '#fde047');
+      gx(38, 27, 6, 6, '#78350f');
+      gx(39, 28, 4, 4, '#d97706');
+      gx(40, 29, 2, 2, '#fde047');
+      // Gear teeth ticks
+      gx(6, 26, 2, 1, '#fbbf24');
+      gx(6, 33, 2, 1, '#fbbf24');
+      gx(40, 26, 2, 1, '#fbbf24');
+      gx(40, 33, 2, 1, '#fbbf24');
+      // Miniature golden hourglass (#fbbf24 frame + #fef08a glowing sand, y = 8..16)
+      gx(20, 8, 8, 1, '#b45309');
+      gx(20, 9, 8, 1, '#fbbf24');
+      gx(21, 10, 6, 2, '#fef08a');
+      gx(22, 12, 4, 1, '#fbbf24');
+      gx(23, 13, 2, 1, '#fef08a');
+      gx(21, 14, 6, 1, '#fef08a');
+      gx(20, 15, 8, 1, '#fbbf24');
+      gx(20, 16, 8, 1, '#b45309');
+      if (evoStage >= 2) {
+        // Clock-hand wing ornaments beside hourglass
+        gx(14, 11, 5, 2, '#fbbf24');
+        gx(12, 9, 3, 2, '#fef08a');
+        gx(29, 11, 5, 2, '#fbbf24');
+        gx(33, 9, 3, 2, '#fef08a');
+      }
+      break;
+    }
+
+    case 'majin': {
+      // Curved pink head-tentacle/horn (12px long rising from crown y = 14, curving backward)
+      const tentLen = evoStage >= 2 ? 2 : 0;
+      gx(22, 12 - tentLen, 4, 7 + tentLen, '#831843');
+      gx(23, 13 - tentLen, 3, 5 + tentLen, '#f472b6');
+      gx(19, 8 - tentLen, 5, 5, '#831843');
+      gx(20, 9 - tentLen, 4, 3, '#f472b6');
+      gx(15, 7 - tentLen, 5, 4, '#831843');
+      gx(16, 8 - tentLen, 4, 2, '#f9a8d4');
+      gx(13, 9 - tentLen, 3, 3, '#831843');
+      gx(14, 10 - tentLen, 2, 1, '#fbcfe8');
+      // Tiny puffing white steam pixels drifting from head tentacle
+      const steam = Math.floor((time * 8) % 4);
+      gx(11 - steam, 6 - tentLen - steam, 2, 2, '#ffffff');
+      gx(17, 4 - tentLen - (steam % 2), 2, 2, '#fce7f3');
+
+      if (evoStage >= 2) {
+        // Stage 2+: Black V-vest trim over upper torso
+        gx(11, 24, 4, 8, '#18181b');
+        gx(15, 27, 4, 5, '#18181b');
+        gx(33, 24, 4, 8, '#18181b');
+        gx(29, 27, 4, 5, '#18181b');
+        gx(12, 25, 2, 6, '#facc15');
+        gx(34, 25, 2, 6, '#facc15');
+      }
+
+      // White baggy trousers trim (y = 33..39)
+      gx(8, 33, 32, 6, '#e2e8f0');
+      gx(9, 34, 30, 4, '#f8fafc');
+      gx(10, 38, 28, 1, '#cbd5e1');
+      // Black belt (#18181b) at y = 31..33
+      gx(8, 31, 32, 3, '#18181b');
+      gx(9, 32, 30, 1, '#27272a');
+      // Prominent golden "M" buckle (#facc15)
+      gx(20, 30, 8, 5, '#78350f');
+      gx(21, 31, 6, 3, '#facc15');
+      gx(21, 31, 1, 3, '#18181b');
+      gx(26, 31, 1, 3, '#18181b');
+      gx(22, 32, 1, 1, '#18181b');
+      gx(25, 32, 1, 1, '#18181b');
+      gx(23, 33, 2, 1, '#18181b');
       break;
     }
   }
@@ -1443,6 +1752,225 @@ function buildEnemySprite(type: EnemyArchetype, frame: 0 | 1): HTMLCanvasElement
         applyOutline(c, '#a855f7');
         break;
       }
+
+      case 'bossClock': {
+        // Stage 9 — 「거대 시계장치 파수꾼 크로노스」: Antique brass clock-face golem (#d97706 / #78350f), Roman numerals, spinning golden clock-hand blades, copper shoulder gears, white steam vents
+        const bob = frame === 0 ? -1 : 1;
+        // Pillars / thick brass legs
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(28, 72 + legA, 14, 15);
+        ctx.fillRect(54, 72 + legB, 14, 15);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(30, 74 + legA, 10, 10);
+        ctx.fillRect(56, 74 + legB, 10, 10);
+        // Copper shoulder gears
+        for (const gxPos of [16, 80]) {
+          drawPixelEllipse(ctx, gxPos, 32 + bob, 11, 11, '#b45309');
+          drawPixelEllipse(ctx, gxPos, 32 + bob, 6, 6, '#78350f');
+          ctx.fillStyle = '#fbbf24';
+          for (let i = 0; i < 6; i++) {
+            const a = (i * Math.PI) / 3 + (frame === 0 ? 0 : 0.25);
+            ctx.fillRect(Math.round(gxPos + Math.cos(a) * 10 - 2), Math.round(32 + bob + Math.sin(a) * 10 - 2), 4, 4);
+          }
+        }
+        // White steam vents puffing off shoulders
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(12, 16 - bob * 2, 9, 7);
+        ctx.fillRect(15, 10 - bob * 2, 6, 6);
+        ctx.fillRect(75, 14 + bob * 2, 9, 7);
+        ctx.fillRect(77, 8 + bob * 2, 6, 6);
+        // Towering round antique brass clock-face torso
+        drawPixelEllipse(ctx, 48, 48 + bob, 27, 27, '#78350f');
+        drawPixelEllipse(ctx, 48, 48 + bob, 24, 24, '#d97706');
+        drawPixelEllipse(ctx, 48, 48 + bob, 19, 19, '#fef3c7');
+        // Roman numeral markers (XII, III, VI, IX)
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(46, 31 + bob, 4, 4); // XII
+        ctx.fillRect(62, 46 + bob, 4, 4); // III
+        ctx.fillRect(46, 61 + bob, 4, 4); // VI
+        ctx.fillRect(30, 46 + bob, 4, 4); // IX
+        // Spinning golden clock-hand blades on front
+        if (frame === 0) {
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(46, 33 + bob, 4, 17);
+          ctx.fillRect(46, 46 + bob, 15, 4);
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(47, 34 + bob, 2, 15);
+          ctx.fillRect(47, 47 + bob, 13, 2);
+        } else {
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(46, 46 + bob, 4, 16);
+          ctx.fillRect(33, 46 + bob, 16, 4);
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(47, 47 + bob, 2, 14);
+          ctx.fillRect(34, 47 + bob, 14, 2);
+        }
+        drawPixelEllipse(ctx, 48, 48 + bob, 4, 4, '#ef4444');
+        // Clockwork crest head + red glowing eyes
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(35, 11 + bob, 26, 15);
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(37, 13 + bob, 22, 11);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(45, 7 + bob, 6, 6);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(40, 17 + bob, 5, 4);
+        ctx.fillRect(51, 17 + bob, 5, 4);
+        applyOutline(c, '#451a03');
+        break;
+      }
+
+      case 'bossAbyss': {
+        // Stage 10 — 「심해의 군주 레비아탄」: Coiled teal-and-indigo sea serpent dragon (#0d9488 / #1e3a8a), glowing cyan fins, coral horns, golden trident, swirling water-foam tail rings
+        const sway = frame === 0 ? -2 : 2;
+        // Swirling water-foam tail rings at bottom
+        drawPixelEllipse(ctx, 48, 76, 34, 10, '#1e3a8a');
+        drawPixelEllipse(ctx, 48, 75, 29, 7, '#0d9488');
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(22, 74 + sway, 10, 3);
+        ctx.fillRect(62, 76 - sway, 10, 3);
+        ctx.fillRect(42, 79, 12, 3);
+        // Glowing cyan side fins (#22d3ee)
+        ctx.fillStyle = '#0d9488';
+        ctx.fillRect(8, 22 + sway, 18, 34);
+        ctx.fillRect(70, 22 - sway, 18, 34);
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillRect(10, 25 + sway, 14, 4);
+        ctx.fillRect(9, 35 + sway, 15, 4);
+        ctx.fillRect(11, 45 + sway, 13, 4);
+        ctx.fillRect(72, 25 - sway, 14, 4);
+        ctx.fillRect(72, 35 - sway, 15, 4);
+        ctx.fillRect(72, 45 - sway, 13, 4);
+        // Coiled sea serpent dragon torso
+        drawPixelEllipse(ctx, 48, 56 + sway, 22, 22, '#1e3a8a');
+        drawPixelEllipse(ctx, 48, 52 + sway, 18, 19, '#0d9488');
+        drawPixelEllipse(ctx, 48, 50 + sway, 11, 13, '#2dd4bf');
+        // Serpent head + coral horns
+        drawPixelEllipse(ctx, 48, 26 + sway, 16, 12, '#0d9488');
+        drawPixelEllipse(ctx, 48, 24 + sway, 13, 9, '#14b8a6');
+        ctx.fillStyle = '#fb7185'; // coral horns
+        ctx.fillRect(32, 8 + sway, 5, 13);
+        ctx.fillRect(29, 12 + sway, 4, 5);
+        ctx.fillRect(59, 8 + sway, 5, 13);
+        ctx.fillRect(63, 12 + sway, 4, 5);
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillRect(46, 6 + sway, 4, 14);
+        // Glowing yellow eyes
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(40, 23 + sway, 5, 4);
+        ctx.fillRect(51, 23 + sway, 5, 4);
+        // Golden trident held upright on right side
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(79, 16 - sway, 4, 58);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(71, 10 - sway, 20, 4);
+        ctx.fillRect(71, 2 - sway, 4, 10);
+        ctx.fillRect(79, 0 - sway, 4, 12);
+        ctx.fillRect(87, 2 - sway, 4, 10);
+        applyOutline(c, '#042f2e');
+        break;
+      }
+
+      case 'bossBlood': {
+        // Stage 11 — 「진홍빛 밤의 여왕 카밀라」: Flowing crimson-obsidian ballgown (#9f1239 / #09090b), wide leathery dark-red bat wings, silver hair, horned ruby tiara, floating blood chalice
+        const f = frame === 0 ? -2 : 2;
+        // Wide spread leathery dark-red bat wings
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(2, 16 + f, 30, 26);
+        ctx.fillRect(64, 16 + f, 30, 26);
+        ctx.fillStyle = '#7f1d1d';
+        ctx.fillRect(5, 20 + f, 25, 19);
+        ctx.fillRect(66, 20 + f, 25, 19);
+        ctx.fillStyle = '#be123c';
+        ctx.fillRect(7, 22 + f, 20, 4);
+        ctx.fillRect(69, 22 + f, 20, 4);
+        ctx.fillStyle = '#4c0519';
+        ctx.fillRect(10, 36 + f, 12, 6);
+        ctx.fillRect(74, 36 + f, 12, 6);
+        // Flowing crimson-and-obsidian ballgown
+        drawPixelEllipse(ctx, 48, 66 + f, 26, 20, '#09090b');
+        drawPixelEllipse(ctx, 48, 62 + f, 21, 18, '#9f1239');
+        ctx.fillStyle = '#be123c';
+        ctx.fillRect(42, 42 + f, 12, 36);
+        ctx.fillStyle = '#fb7185';
+        ctx.fillRect(46, 44 + f, 4, 32);
+        // Silver flowing hair framing pale noblewoman head
+        drawPixelEllipse(ctx, 48, 28 + f, 16, 15, '#e2e8f0');
+        drawPixelEllipse(ctx, 48, 26 + f, 10, 10, '#ffe4e6');
+        // Horned ruby tiara
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(36, 13 + f, 24, 5);
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(37, 7 + f, 4, 9);
+        ctx.fillRect(46, 5 + f, 4, 11);
+        ctx.fillRect(55, 7 + f, 4, 9);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(47, 7 + f, 2, 3);
+        // Glowing red eyes
+        ctx.fillStyle = '#be123c';
+        ctx.fillRect(42, 25 + f, 4, 3);
+        ctx.fillRect(50, 25 + f, 4, 3);
+        // Floating blood chalice on right
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(75, 48 - f, 10, 4);
+        ctx.fillRect(79, 52 - f, 2, 8);
+        ctx.fillRect(76, 60 - f, 8, 3);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(76, 42 - f, 8, 6);
+        ctx.fillStyle = '#fda4af';
+        ctx.fillRect(78, 43 - f, 3, 3);
+        applyOutline(c, '#4c0519');
+        break;
+      }
+
+      case 'bossAstra': {
+        // Stage 12 FINAL — 「태초의 별빛 신 아스트라」: Iridescent nebula-blue & white deity (#38bdf8 / #c084fc / #ffffff), 4 floating golden constellation rings, radiant 8-pointed star halo, trailing stardust ribbons
+        const h = frame === 0 ? -2 : 2;
+        // Trailing stardust ribbons
+        ctx.fillStyle = '#c084fc';
+        ctx.fillRect(10, 46 + h, 14, 36);
+        ctx.fillRect(72, 46 - h, 14, 36);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(14, 48 + h, 8, 30);
+        ctx.fillRect(74, 48 - h, 8, 30);
+        // Radiant 8-pointed star halo behind head
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(46, 2 + h, 4, 44);
+        ctx.fillRect(26, 22 + h, 44, 4);
+        for (let d = -14; d <= 14; d += 2) {
+          ctx.fillRect(47 + d, 23 + h + d, 3, 3);
+          ctx.fillRect(47 + d, 23 + h - d, 3, 3);
+        }
+        // 4 floating golden constellation rings orbiting body
+        const ringOffsets: Array<[number, number]> = [
+          [20, 26 + h],
+          [76, 26 - h],
+          [22, 62 - h],
+          [74, 62 + h],
+        ];
+        for (const [rx, ry] of ringOffsets) {
+          drawPixelEllipse(ctx, rx, ry, 8, 8, '#fde047');
+          drawPixelEllipse(ctx, rx, ry, 5, 5, '#1e1b4b');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(rx - 1, ry - 1, 2, 2);
+        }
+        // Iridescent nebula-blue & white cosmic silhouette
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(32, 28 + h, 32, 52);
+        ctx.fillStyle = '#c084fc';
+        ctx.fillRect(36, 30 + h, 24, 46);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(42, 32 + h, 12, 38);
+        // Glowing celestial core & head
+        drawPixelEllipse(ctx, 48, 46 + h, 8, 8, '#fde047');
+        drawPixelEllipse(ctx, 48, 46 + h, 4, 4, '#ffffff');
+        drawPixelEllipse(ctx, 48, 22 + h, 11, 10, '#f8fafc');
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(41, 21 + h, 4, 3);
+        ctx.fillRect(51, 21 + h, 4, 3);
+        applyOutline(c, '#1e1b4b');
+        break;
+      }
     }
 
     spriteCache.set(key, c);
@@ -1991,6 +2519,201 @@ function buildEnemySprite(type: EnemyArchetype, frame: 0 | 1): HTMLCanvasElement
       ctx.fillRect(18, 13, 3, 3);
       ctx.fillRect(10, 5, 12, 3);
       applyOutline(c, '#a855f7');
+      break;
+    }
+    case 'clockGuard': {
+      // Brass-helmeted wind-up soldier with giant back key!
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(2, 12 + legA, 4, 8);
+      ctx.fillRect(5, 14 + legA, 4, 3);
+      ctx.fillRect(1, 10 + legA, 3, 4);
+      ctx.fillRect(1, 18 + legA, 3, 4);
+      drawChibiKnight('#b45309', '#fde047', '#78350f', '#f59e0b', '#fbbf24', '#78350f', '#e2e8f0', '#ef4444', false, '#451a03');
+      break;
+    }
+    case 'steamFlamer': {
+      // Copper boiler backpack + brass nozzle puffing flame
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(4, 12 + legA, 7, 11);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(5, 8 + legB, 4, 3);
+      drawPixelEllipse(ctx, 16, 18, 7.5, 8, '#78350f');
+      drawPixelEllipse(ctx, 16, 10, 6.5, 5.5, '#d97706');
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(11, 9, 4, 3);
+      ctx.fillRect(17, 9, 4, 3);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(21, 15, 7, 4);
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(26, 14, 5, 5);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(28, 15, 3, 3);
+      applyOutline(c, '#451a03');
+      break;
+    }
+    case 'sawDrone': {
+      // Floating spiked circular sawblade with glowing red core
+      drawPixelEllipse(ctx, 16, 16, 9, 9, '#94a3b8');
+      drawPixelEllipse(ctx, 16, 16, 5.5, 5.5, '#475569');
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(14, 14, 4, 4);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(15, 15, 2, 2);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(15, 3 + legA, 2, 5);
+      ctx.fillRect(15, 24 - legA, 2, 5);
+      ctx.fillRect(3 + legB, 15, 5, 2);
+      ctx.fillRect(24 - legB, 15, 5, 2);
+      ctx.fillRect(7, 7 + legA, 3, 3);
+      ctx.fillRect(22, 22 - legA, 3, 3);
+      ctx.fillRect(22, 7 + legB, 3, 3);
+      ctx.fillRect(7, 22 - legB, 3, 3);
+      applyOutline(c, '#1e293b');
+      break;
+    }
+    case 'abyssalSpearman': {
+      // Teal finned merman with pearl spear
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(4, 10 + legA, 4, 7);
+      ctx.fillRect(24, 10 + legB, 4, 7);
+      drawChibiKnight('#0d9488', '#5eead4', '#134e4a', '#22d3ee', '#14b8a6', '#115e59', '#f8fafc', '#fde047', false, '#042f2e');
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(25, 4, 4, 4); // pearl spear tip
+      break;
+    }
+    case 'electricJelly': {
+      // Translucent neon-cyan bell dome with dangling yellow shock tentacles
+      drawPixelEllipse(ctx, 16, 11 + legA, 9, 7, '#06b6d4');
+      drawPixelEllipse(ctx, 16, 10 + legA, 6, 4.5, '#67e8f9');
+      ctx.fillStyle = '#ecfeff';
+      ctx.fillRect(12, 8 + legA, 4, 2);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(9, 17, 2, 10 + legB);
+      ctx.fillRect(14, 18, 2, 10 - legA);
+      ctx.fillRect(18, 18, 2, 9 + legB);
+      ctx.fillRect(22, 17, 2, 10 + legA);
+      applyOutline(c, '#0c4a6e');
+      break;
+    }
+    case 'tentacleShaman': {
+      // Hooded deep-sea cultist with purple octopus tentacles
+      drawPixelEllipse(ctx, 16, 16, 7.5, 8.5, '#1e3a8a');
+      drawPixelEllipse(ctx, 16, 10, 6.5, 5.5, '#0f766e');
+      ctx.fillStyle = '#67e8f9';
+      ctx.fillRect(12, 9, 3, 2);
+      ctx.fillRect(17, 9, 3, 2);
+      // Purple octopus tentacles wriggling at bottom
+      ctx.fillStyle = '#9333ea';
+      ctx.fillRect(7, 22 + legA, 4, 6);
+      ctx.fillRect(13, 24 + legB, 3, 5);
+      ctx.fillRect(18, 24 + legA, 3, 5);
+      ctx.fillRect(22, 22 + legB, 4, 6);
+      applyOutline(c, '#042f2e');
+      break;
+    }
+    case 'vampireKnight': {
+      // Crimson-and-black spiky plate armor + red cape
+      ctx.fillStyle = '#9f1239';
+      ctx.fillRect(5, 11 + legA, 6, 15);
+      ctx.fillRect(21, 11 + legB, 6, 15);
+      drawChibiKnight('#4c0519', '#be123c', '#09090b', '#f43f5e', '#9f1239', '#09090b', '#fda4af', '#ef4444', false, '#18181b');
+      break;
+    }
+    case 'gargoyle': {
+      // Gray winged stone demon with glowing red eyes
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(2, 9 + legA, 9, 11);
+      ctx.fillRect(21, 9 + legB, 9, 11);
+      drawPixelEllipse(ctx, 16, 17, 7.5, 7.5, '#64748b');
+      drawPixelEllipse(ctx, 16, 10, 6.5, 5, '#475569');
+      // Stone horns
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(10, 4, 3, 5);
+      ctx.fillRect(19, 4, 3, 5);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(13, 9, 2, 2);
+      ctx.fillRect(17, 9, 2, 2);
+      applyOutline(c, '#1e293b');
+      break;
+    }
+    case 'bloodMage': {
+      // Crimson-hooded mage holding a floating blood orb
+      ctx.fillStyle = '#4c0519';
+      ctx.fillRect(9, 12, 14, 16);
+      drawPixelEllipse(ctx, 16, 10, 6.5, 5.5, '#9f1239');
+      ctx.fillStyle = '#fb7185';
+      ctx.fillRect(12, 9, 3, 2);
+      ctx.fillRect(17, 9, 3, 2);
+      ctx.fillStyle = '#be123c';
+      ctx.fillRect(23, 10, 2, 16);
+      drawPixelEllipse(ctx, 24, 7 + legA, 4, 4, '#ef4444');
+      ctx.fillStyle = '#fda4af';
+      ctx.fillRect(23, 6 + legA, 2, 2);
+      applyOutline(c, '#2b050f');
+      break;
+    }
+    case 'nebulaGuardian': {
+      // White-and-gold astral knight with starlight shield
+      drawChibiKnight('#f8fafc', '#ffffff', '#cbd5e1', '#fbbf24', '#38bdf8', '#fde047', '#f0abfc', '#38bdf8', false, '#1e1b4b');
+      break;
+    }
+    case 'starJudge': {
+      // Floating robed angel holding a golden astrolabe
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(3, 10 + legA, 7, 10);
+      ctx.fillRect(22, 10 + legB, 7, 10);
+      ctx.fillStyle = '#312e81';
+      ctx.fillRect(10, 12, 12, 15);
+      drawPixelEllipse(ctx, 16, 10, 6, 5.5, '#e0e7ff');
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(11, 3, 10, 3);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(13, 9, 2, 2);
+      ctx.fillRect(17, 9, 2, 2);
+      // Golden astrolabe
+      drawPixelEllipse(ctx, 24, 15 + legA, 4, 4, '#fde047');
+      drawPixelEllipse(ctx, 24, 15 + legA, 2, 2, '#1e1b4b');
+      applyOutline(c, '#1e1b4b');
+      break;
+    }
+    case 'primalChaos': {
+      // Shifting violet-and-gold geometric prism monster with glowing eyes
+      ctx.fillStyle = '#581c87';
+      ctx.fillRect(10, 7 + legA, 12, 18);
+      ctx.fillStyle = '#9333ea';
+      ctx.fillRect(12, 9 + legA, 8, 14);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(14, 5 + legA, 4, 22);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(11, 13 + legA, 4, 3);
+      ctx.fillRect(17, 13 + legA, 4, 3);
+      ctx.fillStyle = '#f0abfc';
+      ctx.fillRect(5, 10 + legB, 4, 4);
+      ctx.fillRect(23, 18 - legB, 4, 4);
+      applyOutline(c, '#2e1065');
+      break;
+    }
+    case 'bloodCrystal': {
+      ctx.fillStyle = '#881337';
+      ctx.fillRect(10, 10, 12, 16);
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(12, 4, 8, 22);
+      ctx.fillStyle = '#fda4af';
+      ctx.fillRect(14, 6, 3, 14);
+      applyOutline(c, '#4c0519');
+      break;
+    }
+    case 'astralAvatar': {
+      drawPixelEllipse(ctx, 16, 16 + legA, 9, 9, '#312e81');
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(10, 5, 12, 3);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(12, 13, 3, 3);
+      ctx.fillRect(17, 13, 3, 3);
+      ctx.fillStyle = '#f0abfc';
+      ctx.fillRect(3, 11 + legB, 6, 8);
+      ctx.fillRect(23, 11 - legB, 6, 8);
+      applyOutline(c, '#1e1b4b');
       break;
     }
     case 'fallenKnightSpirit':
@@ -2544,7 +3267,7 @@ export function drawTiledArena(
           ctx.fillRect(sx + 2, sy, 4, tileSize);
           ctx.fillRect(sx + tileSize - 6, sy, 4, tileSize);
         }
-      } else {
+      } else if (stage.id === 8) {
         // Stage 8: 심연의 차원 균열 (Void obsidian & crimson rift veins)
         ctx.fillStyle = plazaNoise > 0.56 ? '#1f1636' : '#120b24';
         ctx.fillRect(sx, sy, tileSize, tileSize);
@@ -2562,6 +3285,69 @@ export function drawTiledArena(
         } else if (v === 88) {
           ctx.fillStyle = '#f43f5e';
           ctx.fillRect(sx + 8, sy + 18, 8, 2);
+        }
+      } else if (stage.id === 9) {
+        // Stage 9: 태엽 기계탑 (Brass plating & steam grates)
+        ctx.fillStyle = plazaNoise > 0.52 ? '#3d3020' : '#2e2418';
+        ctx.fillRect(sx, sy, tileSize, tileSize);
+        ctx.fillStyle = '#1b140d';
+        ctx.fillRect(sx, sy + 15, tileSize, 2);
+        ctx.fillRect(sx + 15, sy, 2, tileSize);
+        if (v < 18) {
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(sx + 4, sy + 4, 4, 4);
+          ctx.fillRect(sx + 24, sy + 24, 4, 4);
+        } else if (clearingNoise > 0.74) {
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(sx + 10, sy + 10, 12, 12);
+          ctx.fillStyle = '#1b140d';
+          ctx.fillRect(sx + 13, sy + 13, 6, 6);
+        }
+      } else if (stage.id === 10) {
+        // Stage 10: 심해의 가라앉은 신전 (Teal coral ruins & bubble glints)
+        ctx.fillStyle = plazaNoise > 0.55 ? '#155e59' : '#0f4440';
+        ctx.fillRect(sx, sy, tileSize, tileSize);
+        ctx.fillStyle = '#082624';
+        ctx.fillRect(sx, sy + 15, tileSize, 2);
+        ctx.fillRect(sx + 15, sy, 2, tileSize);
+        if (v < 15) {
+          ctx.fillStyle = '#5eead4';
+          ctx.fillRect(sx + 10, sy + 8, 4, 4);
+        } else if (v === 44) {
+          ctx.fillStyle = '#2dd4bf';
+          ctx.fillRect(sx + 18, sy + 18, 6, 4);
+        }
+      } else if (stage.id === 11) {
+        // Stage 11: 혈월의 마왕성 외곽 (Crimson moonlit stone & blood veins)
+        ctx.fillStyle = plazaNoise > 0.54 ? '#3f1726' : '#2c0f1b';
+        ctx.fillRect(sx, sy, tileSize, tileSize);
+        ctx.fillStyle = '#19080f';
+        ctx.fillRect(sx, sy + 15, tileSize, 2);
+        ctx.fillRect(sx + 15, sy, 2, tileSize);
+        if (clearingNoise > 0.74) {
+          ctx.fillStyle = '#9f1239';
+          ctx.fillRect(sx + 8, sy + 12, 16, 4);
+        } else if (v < 12) {
+          ctx.fillStyle = '#fb7185';
+          ctx.fillRect(sx + 12, sy + 12, 4, 4);
+        }
+      } else {
+        // Stage 12 FINAL: 창세의 별빛 성소 (Iridescent nebula marble & golden stars)
+        ctx.fillStyle = plazaNoise > 0.55 ? '#26215c' : '#191642';
+        ctx.fillRect(sx, sy, tileSize, tileSize);
+        ctx.fillStyle = '#0c0a24';
+        ctx.fillRect(sx, sy + 15, tileSize, 2);
+        ctx.fillRect(sx + 15, sy, 2, tileSize);
+        if (v < 14) {
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(sx + 12, sy + 10, 4, 4);
+        } else if (v === 72) {
+          ctx.fillStyle = '#f0abfc';
+          ctx.fillRect(sx + 8, sy + 18, 6, 4);
+        } else if (clearingNoise > 0.78) {
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(sx + 14, sy + 6, 4, 20);
+          ctx.fillRect(sx + 6, sy + 14, 20, 4);
         }
       }
     }
@@ -2636,7 +3422,15 @@ export function drawWorldBorder(
                 ? '#2b1b0e'
                 : stageId === 8
                   ? '#090612'
-                  : '#0d3d1c';
+                  : stageId === 9
+                    ? '#1b140d'
+                    : stageId === 10
+                      ? '#082624'
+                      : stageId === 11
+                        ? '#19080f'
+                        : stageId === 12
+                          ? '#0c0a24'
+                          : '#0d3d1c';
   ctx.fillRect(-s - 520, -s - 520, s * 2 + 1040, 520);
   ctx.fillRect(-s - 520, s, s * 2 + 1040, 520);
   ctx.fillRect(-s - 520, -s, 520, s * 2);
@@ -2661,7 +3455,15 @@ export function drawWorldBorder(
                 ? '#fbbf24'
                 : stageId === 8
                   ? '#f43f5e'
-                  : '#14532d';
+                  : stageId === 9
+                    ? '#f59e0b'
+                    : stageId === 10
+                      ? '#2dd4bf'
+                      : stageId === 11
+                        ? '#e11d48'
+                        : stageId === 12
+                          ? '#fde047'
+                          : '#14532d';
   ctx.lineWidth = 4;
   ctx.strokeRect(-s - 4, -s - 4, s * 2 + 8, s * 2 + 8);
 

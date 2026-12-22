@@ -8,7 +8,6 @@ interface DeploymentDioramaCanvasProps {
   difficulty: DifficultyId;
   slimeId: SlimeId;
   partyMembers?: LobbyMemberInfo[];
-  lowSpec?: boolean;
   width?: number;
   height?: number;
 }
@@ -31,24 +30,17 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
   difficulty,
   slimeId,
   partyMembers,
-  lowSpec = false,
   width = 320,
   height = 208,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const partyMembersRef = useRef<LobbyMemberInfo[] | undefined>(partyMembers);
-  partyMembersRef.current = partyMembers;
-  const lowSpecRef = useRef<boolean>(lowSpec);
-  lowSpecRef.current = lowSpec;
-
-  const showParty = Boolean(partyMembers && partyMembers.length > 0);
+  const showParty = Boolean(partyMembers && partyMembers.length > 1);
   const partySlots = showParty && partyMembers ? partyMembers.slice(0, 4) : [];
   const slotPositions = (count: number): number[] => {
-    const positions: number[] = [];
-    for (let i = 0; i < count; i++) {
-      positions.push(((i + 1) / (count + 1)) * LOGICAL_W);
-    }
-    return positions;
+    if (count === 1) return [LOGICAL_W / 2];
+    if (count === 2) return [50, 110];
+    if (count === 3) return [34, 80, 126];
+    return [24, 61, 99, 136];
   };
 
   useEffect(() => {
@@ -71,8 +63,7 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
 
     const seedParticles = () => {
       particles.length = 0;
-      const baseCount = stageId === 6 ? 28 : stageId === 8 ? 30 : 20;
-      const count = lowSpecRef.current ? Math.max(2, Math.round(baseCount * 0.2)) : baseCount;
+      const count = stageId === 6 ? 28 : stageId === 8 ? 30 : 20;
       for (let i = 0; i < count; i++) {
         if (stageId === 1) {
           // Drifting petals / dandelion seeds
@@ -151,7 +142,7 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
             color: i % 2 === 0 ? '#fef08a' : '#fbbf24',
             phase: Math.random() * Math.PI * 2,
           });
-        } else {
+        } else if (stageId === 8) {
           // Cosmic rift dust & distant stars
           particles.push({
             x: Math.random() * LOGICAL_W,
@@ -160,6 +151,50 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
             vy: (Math.random() - 0.5) * 7,
             size: i % 5 === 0 ? 2 : 1,
             color: i % 3 === 0 ? '#f43f5e' : i % 2 === 0 ? '#c084fc' : '#f8fafc',
+            phase: Math.random() * Math.PI * 2,
+          });
+        } else if (stageId === 9) {
+          // Steam puffs & brass sparks
+          particles.push({
+            x: Math.random() * LOGICAL_W,
+            y: Math.random() * LOGICAL_H,
+            vx: (Math.random() - 0.5) * 8,
+            vy: -(12 + Math.random() * 14),
+            size: i % 3 === 0 ? 3 : 2,
+            color: i % 3 === 0 ? '#fde047' : '#e2e8f0',
+            phase: Math.random() * Math.PI * 2,
+          });
+        } else if (stageId === 10) {
+          // Rising underwater teal bubbles
+          particles.push({
+            x: Math.random() * LOGICAL_W,
+            y: Math.random() * LOGICAL_H,
+            vx: (Math.random() - 0.5) * 6,
+            vy: -(10 + Math.random() * 10),
+            size: i % 4 === 0 ? 3 : 2,
+            color: i % 2 === 0 ? '#5eead4' : '#e0f2fe',
+            phase: Math.random() * Math.PI * 2,
+          });
+        } else if (stageId === 11) {
+          // Crimson blood-moon petals
+          particles.push({
+            x: Math.random() * LOGICAL_W,
+            y: Math.random() * LOGICAL_H,
+            vx: 5 + Math.random() * 8,
+            vy: 8 + Math.random() * 10,
+            size: i % 3 === 0 ? 2 : 1,
+            color: i % 2 === 0 ? '#fb7185' : '#e11d48',
+            phase: Math.random() * Math.PI * 2,
+          });
+        } else {
+          // Golden constellation stardust
+          particles.push({
+            x: Math.random() * LOGICAL_W,
+            y: Math.random() * LOGICAL_H,
+            vx: (Math.random() - 0.5) * 5,
+            vy: -(4 + Math.random() * 6),
+            size: i % 3 === 0 ? 2 : 1,
+            color: i % 3 === 0 ? '#fef08a' : i % 2 === 0 ? '#f0abfc' : '#38bdf8',
             phase: Math.random() * Math.PI * 2,
           });
         }
@@ -437,28 +472,89 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
         ctx.fillRect(54, 68, 3, 36);
         ctx.fillRect(103, 68, 3, 36);
         drawBossSilhouette(t, 0.25, '#3b2407');
-      } else {
+      } else if (stageId === 8) {
         // Stage 8: Dimension Rift (deep starry void + rotating clockwork gears)
         ctx.fillStyle = '#090612';
         ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
         ctx.fillStyle = '#1e1b4b';
         ctx.fillRect(0, 48, LOGICAL_W, 24);
-        // Rotating broken clockwork gears
         drawPixelGear(30, 32, 16, t * 0.28, '#581c87');
         drawPixelGear(132, 26, 13, -t * 0.35, '#9d174d');
         drawPixelGear(80, 44, 22, t * 0.16, '#3b0764');
-        // Crimson rift horizon line
         ctx.fillStyle = '#f43f5e';
         ctx.globalAlpha = 0.4 + Math.sin(t * 4) * 0.2;
         ctx.fillRect(0, 67, LOGICAL_W, 3);
         ctx.globalAlpha = 1;
-        // Obsidian void floor
         ctx.fillStyle = '#140c24';
         ctx.fillRect(0, 69, LOGICAL_W, 35);
         ctx.fillStyle = '#a855f7';
         ctx.fillRect(20, 79, 12, 2);
         ctx.fillRect(118, 86, 16, 2);
         drawBossSilhouette(t, 0.34, '#2e0836');
+      } else if (stageId === 9) {
+        // Stage 9: Clockwork Tower (amber-bronze + interlocking gears)
+        ctx.fillStyle = '#1f160d';
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+        ctx.fillStyle = '#3b2b18';
+        ctx.fillRect(0, 38, LOGICAL_W, 32);
+        drawPixelGear(34, 30, 18, t * 0.4, '#b45309');
+        drawPixelGear(126, 36, 16, -t * 0.45, '#d97706');
+        drawPixelGear(80, 22, 12, t * 0.6, '#f59e0b');
+        ctx.fillStyle = '#2e2418';
+        ctx.fillRect(0, 68, LOGICAL_W, 36);
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(0, 68, LOGICAL_W, 4);
+        drawBossSilhouette(t, 0.32, '#2b1808');
+      } else if (stageId === 10) {
+        // Stage 10: Sunken Deep-Sea Temple (teal underwater rays + coral)
+        ctx.fillStyle = '#082624';
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+        ctx.fillStyle = '#0f4440';
+        ctx.fillRect(0, 30, LOGICAL_W, 42);
+        ctx.fillStyle = 'rgba(94, 234, 212, 0.14)';
+        for (const bx of [22, 72, 124]) {
+          ctx.fillRect(bx, 0, 14, 70);
+        }
+        ctx.fillStyle = '#134e4a';
+        ctx.fillRect(0, 68, LOGICAL_W, 36);
+        ctx.fillStyle = '#2dd4bf';
+        ctx.fillRect(16, 62, 6, 8);
+        ctx.fillRect(136, 60, 8, 10);
+        drawBossSilhouette(t, 0.3, '#042f2e');
+      } else if (stageId === 11) {
+        // Stage 11: Blood-Moon Castle (huge crimson moon + gothic towers)
+        ctx.fillStyle = '#19080f';
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+        ctx.fillStyle = '#9f1239';
+        ctx.fillRect(62, 10, 36, 36);
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(66, 14, 28, 28);
+        ctx.fillStyle = '#2b0f1a';
+        ctx.fillRect(8, 34, 24, 38);
+        ctx.fillRect(128, 30, 24, 42);
+        ctx.fillStyle = '#3b1523';
+        ctx.fillRect(0, 68, LOGICAL_W, 36);
+        ctx.fillStyle = '#e11d48';
+        ctx.fillRect(0, 68, LOGICAL_W, 3);
+        drawBossSilhouette(t, 0.34, '#24050e');
+      } else {
+        // Stage 12 FINAL: Genesis Starlight Sanctuary (nebula marble + star halo)
+        ctx.fillStyle = '#0c0a24';
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+        ctx.fillStyle = '#312e81';
+        ctx.fillRect(0, 36, LOGICAL_W, 34);
+        ctx.fillStyle = '#fde047';
+        ctx.globalAlpha = 0.25 + Math.sin(t * 3) * 0.1;
+        ctx.fillRect(64, 16, 32, 32);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#1e1b4b';
+        ctx.fillRect(0, 68, LOGICAL_W, 36);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(0, 68, LOGICAL_W, 4);
+        ctx.fillStyle = '#f0abfc';
+        ctx.fillRect(24, 80, 18, 2);
+        ctx.fillRect(114, 82, 22, 2);
+        drawBossSilhouette(t, 0.34, '#17133a');
       }
 
       // ── 2. STAGE AMBIENT PARTICLES ──
@@ -502,25 +598,23 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
         }
       }
 
-      // ── 4. FOREGROUND SELECTED SLIME(S) (every connected party member side-by-side) ──
-      const liveParty = partyMembersRef.current;
-      if (liveParty && liveParty.length > 0) {
-        const slots = liveParty.slice(0, 4);
-        const xs = slotPositions(slots.length);
-        const slimeScale = slots.length >= 4 ? 1.05 : slots.length === 3 ? 1.18 : slots.length === 2 ? 1.32 : 1.5;
-        const shadowW = slots.length >= 4 ? 19 : slots.length === 3 ? 22 : slots.length === 2 ? 24 : 28;
-        slots.forEach((member, idx) => {
+      // ── 4. FOREGROUND SELECTED SLIME(S) (calm gentle idle breathing) ──
+      if (showParty && partySlots.length > 0) {
+        const xs = slotPositions(partySlots.length);
+        const slimeScale = partySlots.length >= 4 ? 1.05 : partySlots.length === 3 ? 1.2 : 1.32;
+        const shadowW = partySlots.length >= 4 ? 19 : partySlots.length === 3 ? 22 : 24;
+        partySlots.forEach((member, idx) => {
           const sx = xs[idx];
           ctx.fillStyle = 'rgba(10, 12, 20, 0.45)';
           ctx.fillRect(Math.round(sx - shadowW / 2), 84, shadowW, 4);
           drawPixelSlime(ctx, {
             x: sx,
-            y: slots.length === 1 ? 74 : 76,
+            y: 76,
             slimeId: member.slimeId,
             evoStage: 1,
             scale: slimeScale,
             time: t + idx * 0.45,
-            facingX: slots.length === 1 ? 1 : idx < slots.length / 2 ? 1 : -1,
+            facingX: idx < partySlots.length / 2 ? 1 : -1,
             isMoving: false,
           });
         });
@@ -567,11 +661,9 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [stageId, difficulty, slimeId, lowSpec]);
+  }, [stageId, difficulty, slimeId, partyMembers]);
 
   const badgeXs = showParty ? slotPositions(partySlots.length) : [];
-  const badgeBottomPct =
-    partySlots.length >= 4 ? '44%' : partySlots.length === 3 ? '46%' : partySlots.length === 2 ? '48%' : '52%';
 
   return (
     <div className="relative w-full" style={{ maxWidth: width }}>
@@ -585,11 +677,11 @@ export const DeploymentDioramaCanvas: React.FC<DeploymentDioramaCanvasProps> = (
       {showParty &&
         partySlots.map((member, idx) => (
           <div
-            key={member.id ?? member.peerId}
+            key={member.peerId}
             className="pointer-events-none absolute flex flex-col items-center gap-0.5 -translate-x-1/2"
             style={{
               left: `${(badgeXs[idx] / LOGICAL_W) * 100}%`,
-              bottom: badgeBottomPct,
+              top: '27%',
             }}
           >
             <span

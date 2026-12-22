@@ -26,6 +26,7 @@ interface LobbyQaActions {
   onUnlockAll: () => void;
   onAddGold: () => void;
   onUnlockAllShopSkills?: () => void;
+  onGlobalWipe?: () => Promise<{ ok: boolean; wipedDocs: number; cloudConnected: boolean; error?: string }>;
 }
 
 interface GameQaActions {
@@ -173,6 +174,8 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
   const [replayNonce, setReplayNonce] = useState<number>(0);
   const [previewSfx, setPreviewSfx] = useState<boolean>(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [wipeConfirmStep, setWipeConfirmStep] = useState<0 | 1>(0);
+  const [wipeBusy, setWipeBusy] = useState(false);
 
   const mobRoster = useMemo(() => {
     const list: Array<{ stageId: StageId; stageName: string; spec: StageEnemySpec; isSpirit?: boolean }> = [];
@@ -187,9 +190,15 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
 
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(null), 2000);
+    const t = window.setTimeout(() => setNotice(null), 2600);
     return () => window.clearTimeout(t);
   }, [notice]);
+
+  useEffect(() => {
+    if (wipeConfirmStep === 0) return;
+    const t = window.setTimeout(() => setWipeConfirmStep(0), 6000);
+    return () => window.clearTimeout(t);
+  }, [wipeConfirmStep]);
 
   const query = search.trim().toLowerCase();
 
@@ -284,10 +293,38 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
     selName = sl.signatureName;
     selBadge = `전용 무기 · ${sl.name}`;
     selDesc = sl.signatureDesc;
-    const dmgBase =
-      sl.id === 'jelly' ? 18 : sl.id === 'goblin' ? 20 : sl.id === 'gambler' ? 16 : sl.id === 'alchemist' ? 45 : sl.id === 'golem' ? 50 : sl.id === 'mirror' ? 60 : sl.id === 'necro' ? 20 : 16;
-    const cdBase =
-      sl.id === 'jelly' ? 0.85 : sl.id === 'goblin' ? 1.8 : sl.id === 'gambler' ? 1.0 : sl.id === 'alchemist' ? 1.6 : sl.id === 'golem' ? 5.0 : sl.id === 'mirror' ? 3.0 : sl.id === 'necro' ? 0 : 0.18;
+    const dmgMap: Record<SlimeId, number> = {
+      jelly: 18,
+      goblin: 20,
+      gambler: 16,
+      alchemist: 45,
+      golem: 50,
+      mirror: 60,
+      necro: 20,
+      mecha: 16,
+      vampire: 16,
+      ninja: 12,
+      thunder: 14,
+      chrono: 15,
+      majin: 32,
+    };
+    const cdMap: Record<SlimeId, number> = {
+      jelly: 0.85,
+      goblin: 1.8,
+      gambler: 1.0,
+      alchemist: 1.6,
+      golem: 5.0,
+      mirror: 3.0,
+      necro: 0,
+      mecha: 0.18,
+      vampire: 1.1,
+      ninja: 0.65,
+      thunder: 2.0,
+      chrono: 3.5,
+      majin: 1.05,
+    };
+    const dmgBase = dmgMap[sl.id] ?? 16;
+    const cdBase = cdMap[sl.id] ?? 1.0;
     const dmg = Math.round(dmgBase * (1 + (previewLevel - 1) * 0.14));
     const cd = cdBase === 0 ? '처치 시 발동' : `${(cdBase * Math.max(0.55, 1 - Math.min(9, previewLevel - 1) * 0.045)).toFixed(2)}s`;
     selStatLine = `Lv.${previewLevel}: DMG ${dmg} · CD ${cd}`;
@@ -381,7 +418,7 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
             tab === 'bosses' ? 'bg-[#991b1b] text-[#fefce8]' : 'bg-[#1a1f36] text-[#cbd5e1] hover:bg-[#252c4d]'
           }`}
         >
-          👹 보스 시연 (8)
+          👹 보스 시연 ({BOSS_COMPENDIUM.length})
         </button>
         <button
           type="button"
@@ -390,7 +427,7 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
             tab === 'mobs' ? 'bg-[#0f766e] text-[#fefce8]' : 'bg-[#1a1f36] text-[#cbd5e1] hover:bg-[#252c4d]'
           }`}
         >
-          👾 잡몹 시연 (25)
+          👾 잡몹 시연 ({mobRoster.length})
         </button>
       </div>
 
@@ -400,7 +437,7 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
           {props.mode === 'lobby' ? (
             <>
               <div className="text-[11px] text-[#cbd5e1] flex items-center justify-between bg-[#141a2d] border-2 border-[#2e3856] px-2.5 py-1.5 tabular-nums">
-                <span>슬라임 {props.unlockedSlimesCount}/8 · 스테이지 {props.unlockedStagesCount}/8</span>
+                <span>슬라임 {props.unlockedSlimesCount}/{SLIMES.length} · 스테이지 {props.unlockedStagesCount}/{STAGES.length}</span>
                 <span className="text-[#fbbf24]">{props.gold.toLocaleString()}G</span>
               </div>
               <button
@@ -422,6 +459,60 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                 >
                   🔓 상점 스킬 20종 전체 해금 ({props.unlockedShopSkillsCount ?? 0}/20)
                 </button>
+              )}
+              {props.onGlobalWipe && (
+                <div className="pt-2 mt-1 border-t-2 border-[#7f1d1d]/80 flex flex-col gap-1.5">
+                  {wipeConfirmStep === 1 && (
+                    <div className="text-[10px] text-[#fecaca] bg-[#450a0a] border border-[#ef4444] px-2 py-1 leading-snug">
+                      정말로 모든 유저(오프라인 포함) 데이터를 초기화할까요? 되돌릴 수 없습니다. 6초 내 다시 클릭 시 실행됩니다.
+                    </div>
+                  )}
+                  <button
+                    disabled={wipeBusy}
+                    onClick={async () => {
+                      if (wipeConfirmStep === 0) {
+                        setWipeConfirmStep(1);
+                        return;
+                      }
+                      setWipeConfirmStep(0);
+                      setWipeBusy(true);
+                      try {
+                        const res = await props.onGlobalWipe!();
+                        if (res.ok) {
+                          setNotice(
+                            res.cloudConnected
+                              ? `전체 초기화 완료! (${res.wipedDocs}건 삭제 & 전역 에포크 갱신)`
+                              : '로컬 데이터 초기화 완료! (Firebase 키 미설정)'
+                          );
+                        } else {
+                          setNotice(`초기화 실패: ${res.error ?? '알 수 없는 오류'}`);
+                        }
+                      } finally {
+                        setWipeBusy(false);
+                      }
+                    }}
+                    className={`pixel-btn w-full py-2 px-3 text-xs text-left cursor-pointer disabled:opacity-60 ${
+                      wipeConfirmStep === 1
+                        ? 'bg-[#dc2626] hover:bg-[#ef4444] text-[#fef2f2]'
+                        : 'bg-[#7f1d1d] hover:bg-[#991b1b] text-[#fecaca]'
+                    }`}
+                  >
+                    {wipeBusy
+                      ? '⏳ 전역 초기화 실행 중...'
+                      : wipeConfirmStep === 1
+                        ? '⚠️ 최종 확인: 지금 모든 유저 전체 초기화 실행'
+                        : '⚠️ 모든 유저 데이터 전체 초기화 (오프라인 포함)'}
+                  </button>
+                  {wipeConfirmStep === 1 && !wipeBusy && (
+                    <button
+                      type="button"
+                      onClick={() => setWipeConfirmStep(0)}
+                      className="pixel-btn w-full py-1 px-2 bg-[#1e293b] text-[#cbd5e1] text-[10px] cursor-pointer"
+                    >
+                      취소
+                    </button>
+                  )}
+                </div>
               )}
             </>
           ) : (

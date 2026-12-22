@@ -75,23 +75,6 @@ export const DIFFICULTY_MAP: Record<DifficultyId, DifficultyConfig> = DIFFICULTI
   {} as Record<DifficultyId, DifficultyConfig>
 );
 
-export interface PartyScaling {
-  partyCount: 1 | 2 | 3 | 4;
-  enemyHpMult: number;
-  enemyDmgMult: number;
-  spawnCountMult: number;
-}
-
-export function getPartyScaling(partyCount: number): PartyScaling {
-  const clamped = Math.max(1, Math.min(4, Math.round(partyCount))) as 1 | 2 | 3 | 4;
-  return {
-    partyCount: clamped,
-    enemyHpMult: Number((1 + (clamped - 1) * 0.75).toFixed(2)),
-    enemyDmgMult: Number((1 + (clamped - 1) * 0.15).toFixed(2)),
-    spawnCountMult: Number((1 + (clamped - 1) * 0.4).toFixed(2)),
-  };
-}
-
 export const FALLEN_KNIGHT_SPIRIT: StageEnemySpec = {
   type: 'fallenKnightSpirit',
   name: '죽은 기사의 원혼',
@@ -155,6 +138,35 @@ export const SHADOW_CLONE_SPEC: StageEnemySpec = {
   gold: 0,
   color: '#581c87',
   accent: '#f43f5e',
+};
+
+export const BLOOD_CRYSTAL_SPEC: StageEnemySpec = {
+  type: 'bloodCrystal',
+  name: '핏빛 결속 수정',
+  hp: 900,
+  speed: 0,
+  damage: 0,
+  radius: 20,
+  xp: 35,
+  gold: 0,
+  color: '#be123c',
+  accent: '#fda4af',
+};
+
+export const ASTRAL_AVATAR_SPEC: StageEnemySpec = {
+  type: 'astralAvatar',
+  name: '별빛 화신',
+  hp: 1500,
+  speed: 120,
+  damage: 78,
+  radius: 26,
+  xp: 90,
+  gold: 0,
+  ranged: true,
+  fireRate: 2.2,
+  projSpeed: 310,
+  color: '#312e81',
+  accent: '#fde047',
 };
 
 export const STAGES: StageConfig[] = [
@@ -412,6 +424,134 @@ export const STAGES: StageConfig[] = [
       projSpeed: 310,
       color: '#1e1b4b',
       accent: '#f43f5e',
+    },
+  },
+  // Stage 9 (7.8x)
+  {
+    id: 9,
+    name: '태엽 기계탑',
+    subtitle: '황동 톱니와 고압 증기가 멈추지 않는 거대 기관탑',
+    tileA: '#3b3022',
+    tileB: '#2d2419',
+    tileAccent: '#d97706',
+    gridColor: '#1a140d',
+    ambientGlow: 'rgba(245, 158, 11, 0.12)',
+    clearBonusGold: 11500,
+    enemies: [
+      { type: 'clockGuard', name: '태엽 경비병', hp: 350, speed: 140, damage: 62, radius: 16, xp: 52, gold: 50, color: '#b45309', accent: '#fde047' },
+      { type: 'steamFlamer', name: '증기 화염방사병', hp: 310, speed: 105, damage: 58, radius: 15, xp: 50, gold: 48, ranged: true, fireRate: 2.2, projSpeed: 260, color: '#78350f', accent: '#fb923c' },
+      { type: 'sawDrone', name: '자폭 톱니드론', hp: 220, speed: 195, damage: 75, radius: 14, xp: 48, gold: 46, color: '#94a3b8', accent: '#ef4444' },
+    ],
+    boss: {
+      type: 'bossClock',
+      name: '거대 시계장치 파수꾼 크로노스',
+      hp: 21000,
+      speed: 95,
+      damage: 82,
+      radius: 44,
+      xp: 1600,
+      gold: 7500,
+      ranged: true,
+      fireRate: 1.4,
+      projSpeed: 320,
+      color: '#b45309',
+      accent: '#fde047',
+    },
+  },
+  // Stage 10 (10.0x)
+  {
+    id: 10,
+    name: '심해의 가라앉은 신전',
+    subtitle: '청록빛 산호 폐허와 기포 속에 잠든 고대 해신전',
+    tileA: '#134e4a',
+    tileB: '#0f3f3c',
+    tileAccent: '#2dd4bf',
+    gridColor: '#082624',
+    ambientGlow: 'rgba(45, 212, 191, 0.14)',
+    clearBonusGold: 15500,
+    enemies: [
+      { type: 'abyssalSpearman', name: '심해 어인 창병', hp: 450, speed: 150, damage: 78, radius: 16, xp: 62, gold: 60, color: '#0f766e', accent: '#5eead4' },
+      { type: 'electricJelly', name: '전기 해파리', hp: 380, speed: 115, damage: 72, radius: 15, xp: 58, gold: 56, color: '#0284c7', accent: '#fde047' },
+      { type: 'tentacleShaman', name: '촉수 주술사', hp: 410, speed: 90, damage: 75, radius: 15, xp: 60, gold: 58, ranged: true, fireRate: 2.3, projSpeed: 260, color: '#115e59', accent: '#67e8f9' },
+    ],
+    boss: {
+      type: 'bossAbyss',
+      name: '심해의 군주 레비아탄',
+      hp: 29000,
+      speed: 105,
+      damage: 98,
+      radius: 46,
+      xp: 2200,
+      gold: 10500,
+      ranged: true,
+      fireRate: 1.45,
+      projSpeed: 310,
+      color: '#0e7490',
+      accent: '#5eead4',
+    },
+  },
+  // Stage 11 (13.0x)
+  {
+    id: 11,
+    name: '혈월의 마왕성 외곽',
+    subtitle: '붉은 달빛 아래 핏빛 분수가 솟구치는 마왕성 성벽',
+    tileA: '#3b1523',
+    tileB: '#2b0f1a',
+    tileAccent: '#e11d48',
+    gridColor: '#19080f',
+    ambientGlow: 'rgba(244, 63, 94, 0.14)',
+    clearBonusGold: 21000,
+    enemies: [
+      { type: 'vampireKnight', name: '붉은 갑옷 뱀파이어 기사', hp: 580, speed: 160, damage: 98, radius: 17, xp: 75, gold: 74, color: '#9f1239', accent: '#fda4af' },
+      { type: 'gargoyle', name: '가고일 석상', hp: 650, speed: 125, damage: 92, radius: 17, xp: 72, gold: 70, color: '#475569', accent: '#f43f5e' },
+      { type: 'bloodMage', name: '혈마법사', hp: 510, speed: 95, damage: 96, radius: 15, xp: 74, gold: 72, ranged: true, fireRate: 2.3, projSpeed: 290, color: '#4c0519', accent: '#fb7185' },
+    ],
+    boss: {
+      type: 'bossBlood',
+      name: '진홍빛 밤의 여왕 카밀라',
+      hp: 40000,
+      speed: 120,
+      damage: 115,
+      radius: 44,
+      xp: 3000,
+      gold: 15000,
+      ranged: true,
+      fireRate: 1.35,
+      projSpeed: 330,
+      color: '#881337',
+      accent: '#fda4af',
+    },
+  },
+  // Stage 12 FINAL (17.0x)
+  {
+    id: 12,
+    name: '창세의 별빛 성소',
+    subtitle: '오색 성운 대리석과 별자리가 빛나는 최후의 성역',
+    tileA: '#1e1b4b',
+    tileB: '#16133a',
+    tileAccent: '#fde047',
+    gridColor: '#0c0a24',
+    ambientGlow: 'rgba(250, 204, 21, 0.16)',
+    clearBonusGold: 32000,
+    enemies: [
+      { type: 'nebulaGuardian', name: '성운 수호자', hp: 780, speed: 165, damage: 128, radius: 17, xp: 92, gold: 90, color: '#4338ca', accent: '#f0abfc' },
+      { type: 'starJudge', name: '별빛 심판관', hp: 690, speed: 115, damage: 125, radius: 16, xp: 88, gold: 86, ranged: true, fireRate: 2.1, projSpeed: 330, color: '#312e81', accent: '#fde047' },
+      { type: 'primalChaos', name: '원초의 혼돈체', hp: 740, speed: 155, damage: 132, radius: 16, xp: 95, gold: 94, color: '#581c87', accent: '#38bdf8' },
+    ],
+    boss: {
+      type: 'bossAstra',
+      name: '태초의 별빛 신 아스트라',
+      hp: 56000,
+      speed: 115,
+      damage: 155,
+      radius: 48,
+      xp: 4500,
+      gold: 25000,
+      ranged: true,
+      fireRate: 1.25,
+      projSpeed: 350,
+      color: '#312e81',
+      accent: '#fef08a',
     },
   },
 ];
