@@ -36,6 +36,7 @@ interface LobbyProps {
   onCheckWipeEpoch?: () => void;
   onGlobalWipe?: () => Promise<{
     ok: boolean;
+    oldEpoch: number;
     newEpoch: number;
     onlineSynced: boolean;
     error?: string;
@@ -1215,8 +1216,10 @@ export const Lobby: React.FC<LobbyProps> = ({
             onGlobalWipe
               ? async () => {
                   const res = await onGlobalWipe();
-                  setFocusedSlime('jelly');
-                  setCoopStatus(coopPeer.getStatus());
+                  if (res.ok && res.onlineSynced) {
+                    setFocusedSlime('jelly');
+                    setCoopStatus(coopPeer.getStatus());
+                  }
                   return res;
                 }
               : undefined

@@ -17,11 +17,11 @@ const STORAGE_KEY = 'slime_survivor_save_v1';
 const SAVE_CODE_KEY = 'slime_survivor_save_code_v1';
 const SAVE_CODE_PREFIX = 'SLIME1:';
 
-const WIPE_EPOCH_READ_URL =
-  'https://api.counterapi.dev/v1/bouncyslime-dh-prod-2026/global-wipe-epoch';
-const WIPE_EPOCH_UP_URL =
-  'https://api.counterapi.dev/v1/bouncyslime-dh-prod-2026/global-wipe-epoch/up';
-const WIPE_FETCH_TIMEOUT_MS = 3500;
+const KEYVAL_APP_KEY = 'bouncyslime2026dh';
+const KEYVAL_KEY = 'wipeEpoch';
+const KEYVAL_GET_URL = `https://keyvalue.immanuel.co/api/KeyVal/GetValue/${KEYVAL_APP_KEY}/${KEYVAL_KEY}`;
+const KEYVAL_UPDATE_URL = `https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/${KEYVAL_APP_KEY}/${KEYVAL_KEY}`;
+const WIPE_FETCH_TIMEOUT_MS = 4500;
 
 let cachedRemoteWipeEpoch = 0;
 
@@ -30,17 +30,52 @@ export function getCachedRemoteWipeEpoch(): number {
 }
 
 export function setCachedRemoteWipeEpoch(epoch: number): void {
-  if (typeof epoch === 'number' && Number.isFinite(epoch) && epoch >= 0) {
+  if (typeof epoch === 'number' && Number.isFinite(epoch) && epoch >= 1) {
     cachedRemoteWipeEpoch = Math.max(cachedRemoteWipeEpoch, Math.floor(epoch));
   }
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = WIPE_FETCH_TIMEOUT_MS): Promise<Response> {
+function parseEpochValue(rawText: string): number {
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed === 'null' || trimmed === '""') return 1;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed >= 1) {
+      return Math.floor(parsed);
+    }
+    if (typeof parsed === 'string') {
+      const inner = parsed.trim();
+      if (!inner) return 1;
+      const num = Number(inner);
+      if (Number.isFinite(num) && num >= 1) return Math.floor(num);
+      const innerObj = JSON.parse(inner) as { epoch?: unknown } | null;
+      if (typeof innerObj?.epoch === 'number' && Number.isFinite(innerObj.epoch) && innerObj.epoch >= 1) {
+        return Math.floor(innerObj.epoch);
+      }
+    }
+    if (parsed && typeof parsed === 'object' && 'epoch' in parsed) {
+      const epoch = (parsed as { epoch?: unknown }).epoch;
+      if (typeof epoch === 'number' && Number.isFinite(epoch) && epoch >= 1) {
+        return Math.floor(epoch);
+      }
+    }
+  } catch {
+    const num = Number(trimmed.replace(/^"|"$/g, ''));
+    if (Number.isFinite(num) && num >= 1) return Math.floor(num);
+  }
+  return 1;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = WIPE_FETCH_TIMEOUT_MS
+): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, {
-      method: 'GET',
+      ...init,
       cache: 'no-store',
       signal: controller.signal,
     });
@@ -49,53 +84,124 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = WIPE_FETCH_TIMEOUT_
   }
 }
 
-export async function fetchGlobalWipeEpoch(): Promise<number | null> {
+async function tryReadApiWipe(): Promise<number | null> {
   try {
-    const res = await fetchJsonWithTimeout(WIPE_EPOCH_READ_URL);
-    if (res.status === 404) {
-      return cachedRemoteWipeEpoch;
-    }
-    if (!res.ok) return null;
-    const data = (await res.json()) as { count?: unknown } | null;
-    const count =
-      typeof data?.count === 'number' && Number.isFinite(data.count) && data.count >= 0
-        ? Math.floor(data.count)
-        : 0;
-    setCachedRemoteWipeEpoch(count);
-    return count;
+    const res = await fetchWithTimeout(`/api/wipe?t=${Date.now()}`, { method: 'GET' });
+    if (res.status === 404 || !res.ok) return null;
+    const ct = res.headers.get('content-type') ?? '';
+    if (!ct.includes('application/json')) return null;
+    const data = (await res.json()) as { ok?: boolean; epoch?: unknown } | null;
+    if (!data?.ok || typeof data.epoch !== 'number' || !Number.isFinite(data.epoch)) return null;
+    return Math.max(1, Math.floor(data.epoch));
   } catch {
     return null;
   }
 }
 
-export async function incrementGlobalWipeEpoch(): Promise<
-  { ok: true; newEpoch: number } | { ok: false; fallbackEpoch: number; error: string }
-> {
+async function readKeyValFallback(): Promise<number | null> {
   try {
-    const res = await fetchJsonWithTimeout(WIPE_EPOCH_UP_URL);
-    if (!res.ok) {
+    const res = await fetchWithTimeout(`${KEYVAL_GET_URL}?t=${Date.now()}`, { method: 'GET' });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (text.trim().startsWith('<')) return null;
+    return parseEpochValue(text);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchGlobalWipeEpoch(): Promise<number | null> {
+  // Primary: same-origin Vercel serverless endpoint (/api/wipe)
+  const apiEpoch = await tryReadApiWipe();
+  if (apiEpoch !== null) {
+    setCachedRemoteWipeEpoch(apiEpoch);
+    return apiEpoch;
+  }
+  // Automatic fallback: direct persistent KeyVal store (for AI Studio preview where /api isn't mounted)
+  const fallbackEpoch = await readKeyValFallback();
+  if (fallbackEpoch !== null) {
+    setCachedRemoteWipeEpoch(fallbackEpoch);
+    return fallbackEpoch;
+  }
+  return null;
+}
+
+export async function incrementGlobalWipeEpoch(): Promise<
+  | { ok: true; newEpoch: number; oldEpoch: number; via: 'api' | 'fallback' }
+  | { ok: false; error: string }
+> {
+  const knownOld = Math.max(cachedRemoteWipeEpoch, 1);
+
+  // Primary: same-origin POST /api/wipe
+  try {
+    const res = await fetchWithTimeout(`/api/wipe?t=${Date.now()}`, { method: 'POST' });
+    const ct = res.headers.get('content-type') ?? '';
+    if (res.ok && ct.includes('application/json')) {
+      const data = (await res.json()) as {
+        ok?: boolean;
+        epoch?: unknown;
+        previousEpoch?: unknown;
+        error?: string;
+      } | null;
+      if (data?.ok && typeof data.epoch === 'number' && Number.isFinite(data.epoch)) {
+        const newEpoch = Math.max(1, Math.floor(data.epoch));
+        const oldEpoch =
+          typeof data.previousEpoch === 'number' && Number.isFinite(data.previousEpoch)
+            ? Math.max(1, Math.floor(data.previousEpoch))
+            : Math.max(1, newEpoch - 1);
+        setCachedRemoteWipeEpoch(newEpoch);
+        return { ok: true, newEpoch, oldEpoch, via: 'api' };
+      }
+      if (data?.ok === false && data.error) {
+        return { ok: false, error: `초기화 서버 오류: ${data.error}` };
+      }
+    }
+    // Only fall back on 404 or non-JSON HTML (e.g. SPA fallback in AI Studio preview)
+    const shouldFallback =
+      res.status === 404 || res.status === 405 || !ct.includes('application/json');
+    if (!shouldFallback) {
       return {
         ok: false,
-        fallbackEpoch: cachedRemoteWipeEpoch + 1,
-        error: `초기화 서버 응답 오류 (HTTP ${res.status})`,
+        error: `초기화 서버 응답 오류 (HTTP ${res.status}). 네트워크 상태를 확인해 주세요.`,
       };
     }
-    const data = (await res.json()) as { count?: unknown } | null;
-    if (typeof data?.count === 'number' && Number.isFinite(data.count) && data.count >= 0) {
-      const next = Math.floor(data.count);
-      setCachedRemoteWipeEpoch(next);
-      return { ok: true, newEpoch: next };
+  } catch {
+    // Fall through to KeyVal fallback check
+  }
+
+  // Fallback: direct persistent KeyVal store with read-after-write verification
+  try {
+    const current = await readKeyValFallback();
+    if (current === null) {
+      return {
+        ok: false,
+        error: '글로벌 초기화 서버에 연결할 수 없습니다. 네트워크 상태를 확인 후 다시 시도하세요.',
+      };
     }
-    return {
-      ok: false,
-      fallbackEpoch: cachedRemoteWipeEpoch + 1,
-      error: '초기화 서버 응답 형식 오류',
-    };
+    const nextEpoch = Math.max(current, knownOld) + 1;
+    const writeRes = await fetchWithTimeout(
+      `${KEYVAL_UPDATE_URL}/${encodeURIComponent(String(nextEpoch))}`,
+      { method: 'POST' }
+    );
+    if (!writeRes.ok) {
+      return {
+        ok: false,
+        error: `원격 초기화 저장 실패 (HTTP ${writeRes.status})`,
+      };
+    }
+    const verified = await readKeyValFallback();
+    if (verified === null || verified < nextEpoch) {
+      return {
+        ok: false,
+        error: '원격 초기화 반영 검증에 실패했습니다. 잠시 후 다시 시도하세요.',
+      };
+    }
+    setCachedRemoteWipeEpoch(verified);
+    return { ok: true, newEpoch: verified, oldEpoch: current, via: 'fallback' };
   } catch {
     return {
       ok: false,
-      fallbackEpoch: cachedRemoteWipeEpoch + 1,
-      error: '네트워크 오류 또는 시간 초과 (3.5s)',
+      error: '네트워크 오류 또는 시간 초과로 글로벌 초기화가 반영되지 않았습니다.',
     };
   }
 }
@@ -381,7 +487,7 @@ export function decodeSaveCode(
     if (requiredEpoch > 0 && codeEpoch < requiredEpoch) {
       return {
         ok: false,
-        error: '❌ 이전 초기화 회차의 구버전 세이브 코드는 불러올 수 없습니다.',
+        error: '❌ 이전 초기화 회차의 구버전 세이브 코드는 사용할 수 없습니다.',
       };
     }
     const merged = mergeWithDefault(rawObj);

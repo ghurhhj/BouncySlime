@@ -29,6 +29,7 @@ interface LobbyQaActions {
   remoteWipeEpoch?: number;
   onGlobalWipe?: () => Promise<{
     ok: boolean;
+    oldEpoch: number;
     newEpoch: number;
     onlineSynced: boolean;
     error?: string;
@@ -492,13 +493,13 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                       try {
                         if (props.onGlobalWipe) {
                           const res = await props.onGlobalWipe();
-                          if (res.onlineSynced) {
+                          if (res.ok && res.onlineSynced) {
                             setNotice(
-                              `전체 초기화 완료! (v${res.newEpoch} · 온라인 파티 & 오프라인 유저 모두 적용)`
+                              `✅ 글로벌 초기화 성공! (v${res.oldEpoch} → v${res.newEpoch}) 오프라인 유저도 접속 시 자동 리셋됩니다.`
                             );
                           } else {
                             setNotice(
-                              `로컬/파티 초기화 완료 (v${res.newEpoch}) · ${res.error ?? '원격 서버 미연결'}`
+                              `❌ 글로벌 초기화 실패: ${res.error ?? '원격 서버에 연결할 수 없습니다.'}`
                             );
                           }
                         } else if (props.onResetLocalData) {
@@ -516,7 +517,7 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                     }`}
                   >
                     {wipeBusy
-                      ? '⏳ 전역 초기화 실행 중...'
+                      ? '⏳ 전체 초기화 서버 반영 중...'
                       : wipeConfirmStep === 1
                         ? '⚠️ 최종 확인: 지금 모든 유저 데이터 전체 초기화 실행'
                         : '⚠️ 모든 유저 데이터 전체 초기화 (오프라인 포함)'}

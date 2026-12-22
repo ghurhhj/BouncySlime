@@ -69,7 +69,7 @@ export default function App() {
       saveRef.current = fresh;
       setSave(fresh);
       persistSaveData(fresh);
-      setWipeToast('🔄 관리자 전체 초기화가 적용되어 데이터가 리셋되었습니다.');
+      setWipeToast(`🔄 관리자 전체 초기화가 적용되어 데이터가 리셋되었습니다. (v${normalized})`);
     }
   }, []);
 
@@ -118,10 +118,20 @@ export default function App() {
   const handleGlobalWipe = useCallback(async () => {
     soundEngine.playClick();
     const res = await incrementGlobalWipeEpoch();
-    const newEpoch = res.ok
-      ? res.newEpoch
-      : Math.max(getCachedRemoteWipeEpoch(), saveRef.current.lastWipeEpoch ?? 0, res.fallbackEpoch);
 
+    if (!res.ok) {
+      const errMsg = `❌ 글로벌 초기화 실패: ${res.error}`;
+      setWipeToast(errMsg);
+      return {
+        ok: false,
+        oldEpoch: Math.max(getCachedRemoteWipeEpoch(), saveRef.current.lastWipeEpoch ?? 1),
+        newEpoch: Math.max(getCachedRemoteWipeEpoch(), saveRef.current.lastWipeEpoch ?? 1),
+        onlineSynced: false,
+        error: res.error,
+      };
+    }
+
+    const { oldEpoch, newEpoch } = res;
     setCachedRemoteWipeEpoch(newEpoch);
     setRemoteWipeEpoch(newEpoch);
 
@@ -133,13 +143,15 @@ export default function App() {
     saveRef.current = fresh;
     setSave(fresh);
     persistSaveData(fresh);
-    setWipeToast('🔄 관리자 전체 초기화가 적용되어 데이터가 리셋되었습니다.');
+    setWipeToast(
+      `✅ 글로벌 초기화 성공! (v${oldEpoch} → v${newEpoch}) 오프라인 유저도 접속 시 자동 리셋됩니다.`
+    );
 
     return {
       ok: true,
+      oldEpoch,
       newEpoch,
-      onlineSynced: res.ok,
-      error: res.ok ? undefined : res.error,
+      onlineSynced: true,
     };
   }, []);
 
