@@ -96,7 +96,7 @@ export interface SaveData {
   skillDuplicates: Partial<Record<SkillId, number>>;
   deckActives: ActiveSkillId[];
   deckPassives: PassiveSkillId[];
-  lastResetAck?: number;
+  wipeVersion?: number;
 }
 
 export interface SlimeEvolutionInfo {

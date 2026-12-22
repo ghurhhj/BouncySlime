@@ -20,24 +20,19 @@ import { DIFFICULTIES, STAGES } from '../data/stages';
 import { drawSlimePreviewToCanvas } from '../utils/pixelArt';
 import { soundEngine } from '../utils/soundEngine';
 import { coopPeer, CoopStatus } from '../network/coopPeer';
-import type { CloudUser } from '../config/firebase';
-import { Volume2, VolumeX, Lock, Users, Shield, Swords, Settings, LogOut } from 'lucide-react';
+import { Volume2, VolumeX, Lock, Users, Shield, Swords, Settings } from 'lucide-react';
 import { QaPanel } from './QaPanel';
 import { AdminAuthModal } from './AdminAuthModal';
 import { isAdminSessionActive } from '../utils/adminGate';
 import { SettingsModal } from './PixelControls';
+import { SaveCodeModal } from './SaveCodeModal';
 import { SkillShopTab } from './SkillShopTab';
 import { SkillDeckTab } from './SkillDeckTab';
 import { DeploymentDioramaCanvas } from './DeploymentDioramaCanvas';
 
 interface LobbyProps {
   save: SaveData;
-  cloudUser: CloudUser | null;
-  authBusy: boolean;
-  authNotice: string | null;
-  onGoogleSignIn: () => void;
-  onGoogleSignOut: () => void;
-  onGlobalWipe: () => Promise<{ ok: boolean; wipedDocs: number; cloudConnected: boolean; error?: string }>;
+  onResetLocalData: () => void;
   onUpdateSave: (next: SaveData) => void;
   onToggleMute: () => void;
   onUpdateSettings: (next: GameSettings) => void;
@@ -78,12 +73,7 @@ const SlimePortrait: React.FC<{ slimeId: SlimeId; evoStage: 1 | 2 | 3; size?: nu
 
 export const Lobby: React.FC<LobbyProps> = ({
   save,
-  cloudUser,
-  authBusy,
-  authNotice,
-  onGoogleSignIn,
-  onGoogleSignOut,
-  onGlobalWipe,
+  onResetLocalData,
   onUpdateSave,
   onToggleMute,
   onUpdateSettings,
@@ -93,6 +83,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [previewEvo, setPreviewEvo] = useState<1 | 2 | 3>(1);
   const [focusedSlime, setFocusedSlime] = useState<SlimeId>(save.selectedSlime);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [saveCodeOpen, setSaveCodeOpen] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [coopStatus, setCoopStatus] = useState<CoopStatus>(() => coopPeer.getStatus());
   const [coopBusy, setCoopBusy] = useState(false);
@@ -371,40 +362,16 @@ export const Lobby: React.FC<LobbyProps> = ({
           <div className="px-3 py-1.5 bg-[#0e131b] border-[3px] border-[#11131a] shadow-[inset_0_0_0_2px_#d97706] text-[#fde047] text-sm tabular-nums whitespace-nowrap pixel-text-outline-sm">
             {save.gold.toLocaleString()} G
           </div>
-          {cloudUser ? (
-            <div className="flex items-center gap-1.5 bg-[#0e131b] border-[3px] border-[#11131a] shadow-[inset_0_0_0_2px_#38bdf8] px-2 py-1">
-              {cloudUser.photoURL && (
-                <img
-                  src={cloudUser.photoURL}
-                  alt={cloudUser.displayName}
-                  className="w-5 h-5 border border-[#11131a] object-cover"
-                  referrerPolicy="no-referrer"
-                />
-              )}
-              <span className="text-[11px] text-[#e0f2fe] max-w-[96px] truncate whitespace-nowrap">
-                {cloudUser.displayName}
-              </span>
-              <button
-                onClick={onGoogleSignOut}
-                title="로그아웃"
-                aria-label="구글 로그아웃"
-                className="text-[#94a3b8] hover:text-[#fca5a5] p-0.5 cursor-pointer"
-              >
-                <LogOut size={13} />
-              </button>
-            </div>
-          ) : (
-            <button
-              disabled={authBusy}
-              onClick={onGoogleSignIn}
-              className="pixel-btn bg-[#f8fafc] text-[#11131a] px-2.5 py-1.5 text-xs whitespace-nowrap flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-            >
-              <span className="inline-flex items-center justify-center w-4 h-4 bg-[#2563eb] text-white text-[10px] font-bold border border-[#11131a]">
-                G
-              </span>
-              {authBusy ? '로그인 중...' : '구글 계정으로 로그인'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              setSaveCodeOpen(true);
+            }}
+            className="pixel-btn bg-[#1e3a5f] hover:bg-[#2563eb] text-[#e0f2fe] px-2.5 py-1.5 text-xs whitespace-nowrap flex items-center gap-1 cursor-pointer"
+          >
+            💾 세이브 코드
+          </button>
           <button
             onClick={() => {
               soundEngine.playClick();
@@ -1109,12 +1076,6 @@ export const Lobby: React.FC<LobbyProps> = ({
         )}
       </main>
 
-      {authNotice && (
-        <div className="fixed top-20 right-6 z-[65] max-w-sm px-4 py-2.5 bg-[#0f172a] border-[3px] border-[#38bdf8] shadow-[0_4px_0_#11131a] text-[#e0f2fe] text-xs leading-snug">
-          ☁️ {authNotice}
-        </div>
-      )}
-
       {deckWarning && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-5 py-2.5 bg-[#7f1d1d] border-[4px] border-[#fde047] text-[#fefce8] text-sm pixel-text-outline-sm">
           ⚠️ {deckWarning}
@@ -1154,6 +1115,12 @@ export const Lobby: React.FC<LobbyProps> = ({
         onUpdateSettings={onUpdateSettings}
         onClose={() => setSettingsOpen(false)}
       />
+      <SaveCodeModal
+        open={saveCodeOpen}
+        save={save}
+        onImportSave={onUpdateSave}
+        onClose={() => setSaveCodeOpen(false)}
+      />
       <AdminAuthModal
         open={adminAuthOpen}
         onSuccess={() => {
@@ -1175,7 +1142,11 @@ export const Lobby: React.FC<LobbyProps> = ({
           onUnlockAll={handleQaUnlockAll}
           onAddGold={handleQaAddGold}
           onUnlockAllShopSkills={handleQaUnlockAllShopSkills}
-          onGlobalWipe={onGlobalWipe}
+          onResetLocalData={() => {
+            onResetLocalData();
+            setFocusedSlime('jelly');
+            setCoopStatus(coopPeer.getStatus());
+          }}
         />
       )}
     </div>

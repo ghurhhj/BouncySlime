@@ -10,7 +10,12 @@ import {
   SHOP_SKILL_IDS,
 } from '../data/skills';
 
+// 모든 오프라인 유저까지 강제 초기화하려면 이 숫자를 1씩 올려서 배포하세요
+export const GLOBAL_WIPE_VERSION = 1;
+
 const STORAGE_KEY = 'slime_survivor_save_v1';
+const SAVE_CODE_KEY = 'slime_survivor_save_code_v1';
+const SAVE_CODE_PREFIX = 'SLIME1:';
 
 export const DEFAULT_SAVE: SaveData = {
   version: 1,
@@ -53,19 +58,19 @@ export const DEFAULT_SAVE: SaveData = {
   skillDuplicates: {},
   deckActives: [...DEFAULT_DECK_ACTIVES],
   deckPassives: [...DEFAULT_DECK_PASSIVES],
-  lastResetAck: 0,
+  wipeVersion: GLOBAL_WIPE_VERSION,
 };
 
 export function createFreshStarterSave(
   prev?: Pick<SaveData, 'muted' | 'settings'>,
-  resetAckTimestamp = Date.now()
+  wipeVersion = GLOBAL_WIPE_VERSION
 ): SaveData {
   const fresh = structuredClone(DEFAULT_SAVE);
   if (prev) {
     fresh.muted = prev.muted;
     fresh.settings = { ...prev.settings };
   }
-  fresh.lastResetAck = resetAckTimestamp;
+  fresh.wipeVersion = wipeVersion;
   return fresh;
 }
 
@@ -216,29 +221,113 @@ export function mergeWithDefault(raw: Partial<SaveData> | null): SaveData {
         )
       ).slice(0, DECK_PASSIVE_LIMIT);
     })(),
-    lastResetAck:
-      typeof raw.lastResetAck === 'number' && Number.isFinite(raw.lastResetAck)
-        ? raw.lastResetAck
+    wipeVersion:
+      typeof raw.wipeVersion === 'number' && Number.isFinite(raw.wipeVersion)
+        ? raw.wipeVersion
         : 0,
   };
+}
+
+export function sanitizeSaveData<T>(data: T): T {
+  return JSON.parse(JSON.stringify(data)) as T;
+}
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToUtf8(b64: string): string {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export function encodeSaveCode(data: SaveData): string {
+  const clean = sanitizeSaveData({
+    ...data,
+    wipeVersion: GLOBAL_WIPE_VERSION,
+  });
+  return SAVE_CODE_PREFIX + utf8ToBase64(JSON.stringify(clean));
+}
+
+export function decodeSaveCode(
+  input: string
+): { ok: true; data: SaveData } | { ok: false; error: string } {
+  const trimmed = input.replace(/\s+/g, '');
+  if (!trimmed) {
+    return { ok: false, error: '세이브 코드를 입력해 주세요.' };
+  }
+  const payload = trimmed.startsWith(SAVE_CODE_PREFIX)
+    ? trimmed.slice(SAVE_CODE_PREFIX.length)
+    : trimmed;
+  try {
+    const json = base64ToUtf8(payload);
+    const parsed = JSON.parse(json) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: '올바른 세이브 데이터 형식이 아닙니다.' };
+    }
+    const merged = mergeWithDefault(parsed as Partial<SaveData>);
+    merged.wipeVersion = GLOBAL_WIPE_VERSION;
+    return { ok: true, data: merged };
+  } catch {
+    return { ok: false, error: '손상되었거나 올바르지 않은 세이브 코드입니다.' };
+  }
+}
+
+export function loadStoredSaveCode(): string {
+  try {
+    return localStorage.getItem(SAVE_CODE_KEY) ?? '';
+  } catch {
+    return '';
+  }
 }
 
 export function loadSaveData(): SaveData {
   try {
     const str = localStorage.getItem(STORAGE_KEY);
-    if (!str) return structuredClone(DEFAULT_SAVE);
-    return mergeWithDefault(JSON.parse(str));
+    if (!str) {
+      const fresh = createFreshStarterSave(undefined, GLOBAL_WIPE_VERSION);
+      persistSaveData(fresh);
+      return fresh;
+    }
+    const raw = JSON.parse(str) as Partial<SaveData> | null;
+    if (!raw || typeof raw !== 'object' || raw.wipeVersion !== GLOBAL_WIPE_VERSION) {
+      const fresh = createFreshStarterSave(undefined, GLOBAL_WIPE_VERSION);
+      persistSaveData(fresh);
+      return fresh;
+    }
+    const merged = mergeWithDefault(raw);
+    merged.wipeVersion = GLOBAL_WIPE_VERSION;
+    return merged;
   } catch {
-    return structuredClone(DEFAULT_SAVE);
+    const fresh = createFreshStarterSave(undefined, GLOBAL_WIPE_VERSION);
+    persistSaveData(fresh);
+    return fresh;
   }
 }
 
-export function persistSaveData(data: SaveData): void {
+export function persistSaveData(data: SaveData): string {
+  const clean = sanitizeSaveData({
+    ...data,
+    wipeVersion: GLOBAL_WIPE_VERSION,
+  });
+  let code = '';
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    code = encodeSaveCode(clean);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    localStorage.setItem(SAVE_CODE_KEY, code);
   } catch {
     // Ignore storage quota errors gracefully
   }
+  return code;
 }
 
 export function checkAutoUnlocks(save: SaveData): { nextSave: SaveData; unlocked: SlimeId[] } {

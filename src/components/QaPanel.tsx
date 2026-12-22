@@ -26,7 +26,7 @@ interface LobbyQaActions {
   onUnlockAll: () => void;
   onAddGold: () => void;
   onUnlockAllShopSkills?: () => void;
-  onGlobalWipe?: () => Promise<{ ok: boolean; wipedDocs: number; cloudConnected: boolean; error?: string }>;
+  onResetLocalData?: () => void;
 }
 
 interface GameQaActions {
@@ -460,16 +460,16 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                   🔓 상점 스킬 20종 전체 해금 ({props.unlockedShopSkillsCount ?? 0}/20)
                 </button>
               )}
-              {props.onGlobalWipe && (
+              {props.onResetLocalData && (
                 <div className="pt-2 mt-1 border-t-2 border-[#7f1d1d]/80 flex flex-col gap-1.5">
                   {wipeConfirmStep === 1 && (
                     <div className="text-[10px] text-[#fecaca] bg-[#450a0a] border border-[#ef4444] px-2 py-1 leading-snug">
-                      정말로 모든 유저(오프라인 포함) 데이터를 초기화할까요? 되돌릴 수 없습니다. 6초 내 다시 클릭 시 실행됩니다.
+                      정말로 내 데이터와 현재 파티를 초기화할까요? 되돌릴 수 없습니다. 6초 내 다시 클릭 시 실행됩니다.
                     </div>
                   )}
                   <button
                     disabled={wipeBusy}
-                    onClick={async () => {
+                    onClick={() => {
                       if (wipeConfirmStep === 0) {
                         setWipeConfirmStep(1);
                         return;
@@ -477,16 +477,8 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                       setWipeConfirmStep(0);
                       setWipeBusy(true);
                       try {
-                        const res = await props.onGlobalWipe!();
-                        if (res.ok) {
-                          setNotice(
-                            res.cloudConnected
-                              ? `전체 초기화 완료! (${res.wipedDocs}건 삭제 & 전역 에포크 갱신)`
-                              : '로컬 데이터 초기화 완료! (Firebase 키 미설정)'
-                          );
-                        } else {
-                          setNotice(`초기화 실패: ${res.error ?? '알 수 없는 오류'}`);
-                        }
+                        props.onResetLocalData!();
+                        setNotice('내 데이터 및 현재 파티 즉시 초기화 완료!');
                       } finally {
                         setWipeBusy(false);
                       }
@@ -497,11 +489,9 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                         : 'bg-[#7f1d1d] hover:bg-[#991b1b] text-[#fecaca]'
                     }`}
                   >
-                    {wipeBusy
-                      ? '⏳ 전역 초기화 실행 중...'
-                      : wipeConfirmStep === 1
-                        ? '⚠️ 최종 확인: 지금 모든 유저 전체 초기화 실행'
-                        : '⚠️ 모든 유저 데이터 전체 초기화 (오프라인 포함)'}
+                    {wipeConfirmStep === 1
+                      ? '⚠️ 최종 확인: 지금 내 데이터 & 파티 즉시 초기화'
+                      : '⚠️ 내 데이터 & 현재 파티 즉시 초기화'}
                   </button>
                   {wipeConfirmStep === 1 && !wipeBusy && (
                     <button
