@@ -26,6 +26,13 @@ interface LobbyQaActions {
   onUnlockAll: () => void;
   onAddGold: () => void;
   onUnlockAllShopSkills?: () => void;
+  remoteWipeEpoch?: number;
+  onGlobalWipe?: () => Promise<{
+    ok: boolean;
+    newEpoch: number;
+    onlineSynced: boolean;
+    error?: string;
+  }>;
   onResetLocalData?: () => void;
 }
 
@@ -460,16 +467,22 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                   🔓 상점 스킬 20종 전체 해금 ({props.unlockedShopSkillsCount ?? 0}/20)
                 </button>
               )}
-              {props.onResetLocalData && (
+              {(props.onGlobalWipe || props.onResetLocalData) && (
                 <div className="pt-2 mt-1 border-t-2 border-[#7f1d1d]/80 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[10px] px-2 py-1 bg-[#0f172a] border border-[#334155] text-[#cbd5e1]">
+                    <span>현재 글로벌 초기화 회차</span>
+                    <span className="text-[#fde047] tabular-nums">
+                      v{props.remoteWipeEpoch ?? 0}
+                    </span>
+                  </div>
                   {wipeConfirmStep === 1 && (
                     <div className="text-[10px] text-[#fecaca] bg-[#450a0a] border border-[#ef4444] px-2 py-1 leading-snug">
-                      정말로 내 데이터와 현재 파티를 초기화할까요? 되돌릴 수 없습니다. 6초 내 다시 클릭 시 실행됩니다.
+                      정말로 온라인 파티와 오프라인 유저를 포함한 모든 데이터를 초기화할까요? 되돌릴 수 없습니다. 6초 내 다시 클릭 시 실행됩니다.
                     </div>
                   )}
                   <button
                     disabled={wipeBusy}
-                    onClick={() => {
+                    onClick={async () => {
                       if (wipeConfirmStep === 0) {
                         setWipeConfirmStep(1);
                         return;
@@ -477,8 +490,21 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                       setWipeConfirmStep(0);
                       setWipeBusy(true);
                       try {
-                        props.onResetLocalData!();
-                        setNotice('내 데이터 및 현재 파티 즉시 초기화 완료!');
+                        if (props.onGlobalWipe) {
+                          const res = await props.onGlobalWipe();
+                          if (res.onlineSynced) {
+                            setNotice(
+                              `전체 초기화 완료! (v${res.newEpoch} · 온라인 파티 & 오프라인 유저 모두 적용)`
+                            );
+                          } else {
+                            setNotice(
+                              `로컬/파티 초기화 완료 (v${res.newEpoch}) · ${res.error ?? '원격 서버 미연결'}`
+                            );
+                          }
+                        } else if (props.onResetLocalData) {
+                          props.onResetLocalData();
+                          setNotice('내 데이터 및 현재 파티 즉시 초기화 완료!');
+                        }
                       } finally {
                         setWipeBusy(false);
                       }
@@ -489,9 +515,11 @@ export const QaPanel: React.FC<QaPanelProps> = (props) => {
                         : 'bg-[#7f1d1d] hover:bg-[#991b1b] text-[#fecaca]'
                     }`}
                   >
-                    {wipeConfirmStep === 1
-                      ? '⚠️ 최종 확인: 지금 내 데이터 & 파티 즉시 초기화'
-                      : '⚠️ 내 데이터 & 현재 파티 즉시 초기화'}
+                    {wipeBusy
+                      ? '⏳ 전역 초기화 실행 중...'
+                      : wipeConfirmStep === 1
+                        ? '⚠️ 최종 확인: 지금 모든 유저 데이터 전체 초기화 실행'
+                        : '⚠️ 모든 유저 데이터 전체 초기화 (오프라인 포함)'}
                   </button>
                   {wipeConfirmStep === 1 && !wipeBusy && (
                     <button

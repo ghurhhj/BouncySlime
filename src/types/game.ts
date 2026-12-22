@@ -97,6 +97,7 @@ export interface SaveData {
   deckActives: ActiveSkillId[];
   deckPassives: PassiveSkillId[];
   wipeVersion?: number;
+  lastWipeEpoch?: number;
 }
 
 export interface SlimeEvolutionInfo {
@@ -746,5 +747,6 @@ export type CoopMessage =
   | { type: 'chest_opened'; chestId: number; nickname: string; totalOpened: number; goldReward: number }
   | { type: 'revive_tick'; targetId: string; dt: number }
   | { type: 'stage_end'; victory: boolean }
+  | { type: 'GLOBAL_WIPE_NOW'; newEpoch: number }
   | { type: 'ping'; t: number }
   | { type: 'pong'; t: number };

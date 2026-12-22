@@ -3,12 +3,18 @@ import { X, Copy, Check, Download } from 'lucide-react';
 import { SaveData } from '../types/game';
 import { SLIMES } from '../data/slimes';
 import { STAGES } from '../data/stages';
-import { GLOBAL_WIPE_VERSION, decodeSaveCode, encodeSaveCode } from '../utils/storage';
+import {
+  GLOBAL_WIPE_VERSION,
+  decodeSaveCode,
+  encodeSaveCode,
+  getCachedRemoteWipeEpoch,
+} from '../utils/storage';
 import { soundEngine } from '../utils/soundEngine';
 
 interface SaveCodeModalProps {
   open: boolean;
   save: SaveData;
+  remoteWipeEpoch?: number;
   onImportSave: (next: SaveData) => void;
   onClose: () => void;
 }
@@ -16,6 +22,7 @@ interface SaveCodeModalProps {
 export const SaveCodeModal: React.FC<SaveCodeModalProps> = ({
   open,
   save,
+  remoteWipeEpoch,
   onImportSave,
   onClose,
 }) => {
@@ -60,7 +67,9 @@ export const SaveCodeModal: React.FC<SaveCodeModalProps> = ({
 
   const handleImport = () => {
     soundEngine.playClick();
-    const res = decodeSaveCode(importInput);
+    const minEpoch =
+      typeof remoteWipeEpoch === 'number' ? remoteWipeEpoch : getCachedRemoteWipeEpoch();
+    const res = decodeSaveCode(importInput, minEpoch);
     if (!res.ok) {
       setFeedback({ type: 'err', text: res.error });
       return;
@@ -125,7 +134,9 @@ export const SaveCodeModal: React.FC<SaveCodeModalProps> = ({
           </div>
           <div>
             <div className="text-[#94a3b8]">버전</div>
-            <div className="text-[#cbd5e1] tabular-nums">v{GLOBAL_WIPE_VERSION}</div>
+            <div className="text-[#cbd5e1] tabular-nums">
+              v{remoteWipeEpoch ?? save.lastWipeEpoch ?? GLOBAL_WIPE_VERSION}
+            </div>
           </div>
         </div>
 

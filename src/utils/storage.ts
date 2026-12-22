@@ -17,6 +17,89 @@ const STORAGE_KEY = 'slime_survivor_save_v1';
 const SAVE_CODE_KEY = 'slime_survivor_save_code_v1';
 const SAVE_CODE_PREFIX = 'SLIME1:';
 
+const WIPE_EPOCH_READ_URL =
+  'https://api.counterapi.dev/v1/bouncyslime-dh-prod-2026/global-wipe-epoch';
+const WIPE_EPOCH_UP_URL =
+  'https://api.counterapi.dev/v1/bouncyslime-dh-prod-2026/global-wipe-epoch/up';
+const WIPE_FETCH_TIMEOUT_MS = 3500;
+
+let cachedRemoteWipeEpoch = 0;
+
+export function getCachedRemoteWipeEpoch(): number {
+  return cachedRemoteWipeEpoch;
+}
+
+export function setCachedRemoteWipeEpoch(epoch: number): void {
+  if (typeof epoch === 'number' && Number.isFinite(epoch) && epoch >= 0) {
+    cachedRemoteWipeEpoch = Math.max(cachedRemoteWipeEpoch, Math.floor(epoch));
+  }
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = WIPE_FETCH_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function fetchGlobalWipeEpoch(): Promise<number | null> {
+  try {
+    const res = await fetchJsonWithTimeout(WIPE_EPOCH_READ_URL);
+    if (res.status === 404) {
+      return cachedRemoteWipeEpoch;
+    }
+    if (!res.ok) return null;
+    const data = (await res.json()) as { count?: unknown } | null;
+    const count =
+      typeof data?.count === 'number' && Number.isFinite(data.count) && data.count >= 0
+        ? Math.floor(data.count)
+        : 0;
+    setCachedRemoteWipeEpoch(count);
+    return count;
+  } catch {
+    return null;
+  }
+}
+
+export async function incrementGlobalWipeEpoch(): Promise<
+  { ok: true; newEpoch: number } | { ok: false; fallbackEpoch: number; error: string }
+> {
+  try {
+    const res = await fetchJsonWithTimeout(WIPE_EPOCH_UP_URL);
+    if (!res.ok) {
+      return {
+        ok: false,
+        fallbackEpoch: cachedRemoteWipeEpoch + 1,
+        error: `초기화 서버 응답 오류 (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as { count?: unknown } | null;
+    if (typeof data?.count === 'number' && Number.isFinite(data.count) && data.count >= 0) {
+      const next = Math.floor(data.count);
+      setCachedRemoteWipeEpoch(next);
+      return { ok: true, newEpoch: next };
+    }
+    return {
+      ok: false,
+      fallbackEpoch: cachedRemoteWipeEpoch + 1,
+      error: '초기화 서버 응답 형식 오류',
+    };
+  } catch {
+    return {
+      ok: false,
+      fallbackEpoch: cachedRemoteWipeEpoch + 1,
+      error: '네트워크 오류 또는 시간 초과 (3.5s)',
+    };
+  }
+}
+
 export const DEFAULT_SAVE: SaveData = {
   version: 1,
   gold: 0,
@@ -63,7 +146,8 @@ export const DEFAULT_SAVE: SaveData = {
 
 export function createFreshStarterSave(
   prev?: Pick<SaveData, 'muted' | 'settings'>,
-  wipeVersion = GLOBAL_WIPE_VERSION
+  wipeVersion = GLOBAL_WIPE_VERSION,
+  lastWipeEpoch?: number
 ): SaveData {
   const fresh = structuredClone(DEFAULT_SAVE);
   if (prev) {
@@ -71,6 +155,9 @@ export function createFreshStarterSave(
     fresh.settings = { ...prev.settings };
   }
   fresh.wipeVersion = wipeVersion;
+  if (typeof lastWipeEpoch === 'number' && Number.isFinite(lastWipeEpoch) && lastWipeEpoch >= 0) {
+    fresh.lastWipeEpoch = Math.floor(lastWipeEpoch);
+  }
   return fresh;
 }
 
@@ -225,6 +312,11 @@ export function mergeWithDefault(raw: Partial<SaveData> | null): SaveData {
       typeof raw.wipeVersion === 'number' && Number.isFinite(raw.wipeVersion)
         ? raw.wipeVersion
         : 0,
+    ...(typeof raw.lastWipeEpoch === 'number' &&
+    Number.isFinite(raw.lastWipeEpoch) &&
+    raw.lastWipeEpoch >= 0
+      ? { lastWipeEpoch: Math.floor(raw.lastWipeEpoch) }
+      : {}),
   };
 }
 
@@ -259,7 +351,8 @@ export function encodeSaveCode(data: SaveData): string {
 }
 
 export function decodeSaveCode(
-  input: string
+  input: string,
+  minEpoch?: number
 ): { ok: true; data: SaveData } | { ok: false; error: string } {
   const trimmed = input.replace(/\s+/g, '');
   if (!trimmed) {
@@ -274,8 +367,28 @@ export function decodeSaveCode(
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ok: false, error: '올바른 세이브 데이터 형식이 아닙니다.' };
     }
-    const merged = mergeWithDefault(parsed as Partial<SaveData>);
+    const rawObj = parsed as Partial<SaveData>;
+    const requiredEpoch =
+      typeof minEpoch === 'number' && Number.isFinite(minEpoch)
+        ? Math.max(0, Math.floor(minEpoch))
+        : cachedRemoteWipeEpoch;
+    const codeEpoch =
+      typeof rawObj.lastWipeEpoch === 'number' &&
+      Number.isFinite(rawObj.lastWipeEpoch) &&
+      rawObj.lastWipeEpoch >= 0
+        ? Math.floor(rawObj.lastWipeEpoch)
+        : 0;
+    if (requiredEpoch > 0 && codeEpoch < requiredEpoch) {
+      return {
+        ok: false,
+        error: '❌ 이전 초기화 회차의 구버전 세이브 코드는 불러올 수 없습니다.',
+      };
+    }
+    const merged = mergeWithDefault(rawObj);
     merged.wipeVersion = GLOBAL_WIPE_VERSION;
+    if (requiredEpoch > 0 || codeEpoch > 0) {
+      merged.lastWipeEpoch = Math.max(codeEpoch, requiredEpoch);
+    }
     return { ok: true, data: merged };
   } catch {
     return { ok: false, error: '손상되었거나 올바르지 않은 세이브 코드입니다.' };

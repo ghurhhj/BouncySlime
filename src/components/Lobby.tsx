@@ -32,6 +32,14 @@ import { DeploymentDioramaCanvas } from './DeploymentDioramaCanvas';
 
 interface LobbyProps {
   save: SaveData;
+  remoteWipeEpoch?: number;
+  onCheckWipeEpoch?: () => void;
+  onGlobalWipe?: () => Promise<{
+    ok: boolean;
+    newEpoch: number;
+    onlineSynced: boolean;
+    error?: string;
+  }>;
   onResetLocalData: () => void;
   onUpdateSave: (next: SaveData) => void;
   onToggleMute: () => void;
@@ -73,6 +81,9 @@ const SlimePortrait: React.FC<{ slimeId: SlimeId; evoStage: 1 | 2 | 3; size?: nu
 
 export const Lobby: React.FC<LobbyProps> = ({
   save,
+  remoteWipeEpoch,
+  onCheckWipeEpoch,
+  onGlobalWipe,
   onResetLocalData,
   onUpdateSave,
   onToggleMute,
@@ -125,6 +136,11 @@ export const Lobby: React.FC<LobbyProps> = ({
       }
     }
   };
+
+  useEffect(() => {
+    onCheckWipeEpoch?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     soundEngine.setMuted(save.muted);
@@ -1169,6 +1185,7 @@ export const Lobby: React.FC<LobbyProps> = ({
       <SaveCodeModal
         open={saveCodeOpen}
         save={save}
+        remoteWipeEpoch={remoteWipeEpoch}
         onImportSave={onUpdateSave}
         onClose={() => setSaveCodeOpen(false)}
       />
@@ -1193,6 +1210,17 @@ export const Lobby: React.FC<LobbyProps> = ({
           onUnlockAll={handleQaUnlockAll}
           onAddGold={handleQaAddGold}
           onUnlockAllShopSkills={handleQaUnlockAllShopSkills}
+          remoteWipeEpoch={remoteWipeEpoch}
+          onGlobalWipe={
+            onGlobalWipe
+              ? async () => {
+                  const res = await onGlobalWipe();
+                  setFocusedSlime('jelly');
+                  setCoopStatus(coopPeer.getStatus());
+                  return res;
+                }
+              : undefined
+          }
           onResetLocalData={() => {
             onResetLocalData();
             setFocusedSlime('jelly');
