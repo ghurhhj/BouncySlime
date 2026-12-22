@@ -23,6 +23,7 @@ export interface CoopStatus {
   myNickname: string;
   myReady: boolean;
   connected: boolean;
+  joining: boolean;
   peerCount: number;
   error: string | null;
   partnerSlime: SlimeId | null;
@@ -31,6 +32,11 @@ export interface CoopStatus {
   totalGuestCount: number;
   allGuestsReady: boolean;
 }
+
+const ROOM_CODE_REGEX = /^[A-Z0-9]{4}$/;
+const JOIN_VERIFY_TIMEOUT_MS = 5000;
+const ROOM_NOT_FOUND_ERROR = '❌ 존재하지 않는 방 코드이거나 이미 종료된 방입니다.';
+const INVALID_ROOM_CODE_ERROR = '❌ 4자리 영문/숫자 방 코드를 정확히 입력하세요.';
 
 function generateCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -51,6 +57,7 @@ class CoopPeerManager {
   private myNickname = '방장';
   private mySlimeId: SlimeId = 'jelly';
   private myReady = false;
+  private joining = false;
   private error: string | null = null;
   private partnerSlime: SlimeId | null = null;
   private messageListeners: Set<CoopEventListener> = new Set();
@@ -58,6 +65,7 @@ class CoopPeerManager {
   private heartbeatInterval: number | null = null;
   private joinRetryTimer: number | null = null;
   private handshakeAcked = false;
+  private cancelPendingJoin: (() => void) | null = null;
 
   private startHeartbeat(): void {
     this.stopHeartbeat();
@@ -122,6 +130,7 @@ class CoopPeerManager {
       myNickname: this.myNickname,
       myReady: this.myReady,
       connected: this.connections.size > 0,
+      joining: this.joining,
       peerCount: this.connections.size,
       error: this.error,
       partnerSlime: this.partnerSlime,
@@ -186,9 +195,28 @@ class CoopPeerManager {
           isReady: false,
           color: slot.color,
         });
+        const roster = this.getOrderedMembers();
+        const conn = this.connections.get(fromPeerId);
+        if (conn && conn.open) {
+          try {
+            conn.send({
+              type: 'JOIN_ACK',
+              partyMembers: roster,
+            } satisfies CoopMessage);
+          } catch {
+            // ignore
+          }
+        }
         this.broadcastRoster();
       }
       this.emitStatus();
+    } else if (msg.type === 'JOIN_ACK' && Array.isArray(msg.partyMembers)) {
+      this.handshakeAcked = true;
+      this.stopJoinRetry();
+      if (this.role === 'guest') {
+        this.applyRoster(msg.partyMembers);
+        this.emitStatus();
+      }
     } else if (msg.type === 'lobby_update' && this.role === 'host') {
       const existing = this.members.get(fromPeerId);
       const slot = existing ?? this.nextGuestSlot();
@@ -206,19 +234,23 @@ class CoopPeerManager {
     } else if (msg.type === 'lobby_roster' && this.role === 'guest') {
       this.handshakeAcked = true;
       this.stopJoinRetry();
-      this.members.clear();
-      for (const m of msg.members) {
-        this.members.set(m.peerId, m);
-        if (m.peerId === this.myPeerId) {
-          this.myNickname = m.nickname;
-          this.myReady = m.isReady;
-        } else if (m.isHost) {
-          this.partnerSlime = m.slimeId;
-        }
-      }
+      this.applyRoster(msg.members);
       this.emitStatus();
     }
     this.messageListeners.forEach((fn) => fn(msg, fromPeerId));
+  }
+
+  private applyRoster(roster: LobbyMemberInfo[]): void {
+    this.members.clear();
+    for (const m of roster) {
+      this.members.set(m.peerId, m);
+      if (m.peerId === this.myPeerId) {
+        this.myNickname = m.nickname;
+        this.myReady = m.isReady;
+      } else if (m.isHost) {
+        this.partnerSlime = m.slimeId;
+      }
+    }
   }
 
   private bindConnection(conn: DataConnection): void {
@@ -249,7 +281,9 @@ class CoopPeerManager {
         this.members.delete(conn.peer);
         this.broadcastRoster();
       }
-      this.error = '피어 연결 중 오류가 발생했습니다.';
+      if (!this.joining) {
+        this.error = '피어 연결 중 오류가 발생했습니다.';
+      }
       this.emitStatus();
     });
   }
@@ -370,18 +404,22 @@ class CoopPeerManager {
   }
 
   public async joinRoom(codeRaw: string, slimeId: SlimeId): Promise<void> {
-    this.disconnect();
-    const code = codeRaw.trim().toUpperCase().slice(0, 4);
-    if (code.length !== 4) {
-      this.error = '4자리 방 코드를 입력하세요.';
+    const code = codeRaw.trim().toUpperCase();
+    if (!code || !ROOM_CODE_REGEX.test(code)) {
+      this.joining = false;
+      this.error = INVALID_ROOM_CODE_ERROR;
       this.emitStatus();
-      throw new Error('invalid_code');
+      throw new Error(INVALID_ROOM_CODE_ERROR);
     }
-    this.role = 'guest';
-    this.roomCode = code;
+
+    this.disconnect();
+    // Stay in 'solo' role until an explicit JOIN_ACK arrives from a real Host
+    this.role = 'solo';
+    this.roomCode = '';
     this.mySlimeId = slimeId;
     this.myNickname = '동료';
     this.myReady = false;
+    this.joining = true;
     this.error = null;
     this.handshakeAcked = false;
     this.emitStatus();
@@ -393,30 +431,70 @@ class CoopPeerManager {
       });
       this.peer = peer;
       let settled = false;
+      let pendingConn: DataConnection | null = null;
+
+      const cleanupPending = () => {
+        window.clearTimeout(timeout);
+        this.stopJoinRetry();
+        if (this.cancelPendingJoin === cancelJoin) {
+          this.cancelPendingJoin = null;
+        }
+        if (pendingConn) {
+          try {
+            pendingConn.close();
+          } catch {
+            // ignore
+          }
+          pendingConn = null;
+        }
+        this.connections.clear();
+        this.members.clear();
+        try {
+          peer.destroy();
+        } catch {
+          // ignore
+        }
+        if (this.peer === peer) {
+          this.peer = null;
+        }
+      };
+
+      const failJoin = (errorMessage: string, rejectErr?: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanupPending();
+        this.role = 'solo';
+        this.roomCode = '';
+        this.myPeerId = '';
+        this.myNickname = '방장';
+        this.myReady = false;
+        this.partnerSlime = null;
+        this.handshakeAcked = false;
+        this.joining = false;
+        this.error = errorMessage;
+        this.emitStatus();
+        reject(rejectErr ?? new Error(errorMessage));
+      };
+
+      const cancelJoin = () => {
+        if (settled) return;
+        settled = true;
+        cleanupPending();
+        this.joining = false;
+        reject(new Error('cancelled'));
+      };
+      this.cancelPendingJoin = cancelJoin;
 
       const timeout = window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          this.stopJoinRetry();
-          this.error = '방 접속 시간 초과. 방 코드를 확인하세요.';
-          this.emitStatus();
-          reject(new Error('timeout'));
-        }
-      }, 12000);
+        failJoin(ROOM_NOT_FOUND_ERROR, new Error('timeout'));
+      }, JOIN_VERIFY_TIMEOUT_MS);
 
       peer.on('open', (id) => {
+        if (settled) return;
         this.myPeerId = id;
-        this.members.set(id, {
-          peerId: id,
-          nickname: '동료',
-          slimeId: this.mySlimeId,
-          isHost: false,
-          isReady: false,
-          color: GUEST_COLORS[0],
-        });
 
         const sendJoinHandshake = (conn: DataConnection) => {
-          if (!conn.open) return;
+          if (!conn.open || settled) return;
           try {
             conn.send({
               type: 'join_info',
@@ -431,51 +509,72 @@ class CoopPeerManager {
         };
 
         const conn = peer.connect(`${ROOM_PREFIX}${code}`, { reliable: true });
-        this.bindConnection(conn);
+        pendingConn = conn;
+
+        conn.on('data', (raw) => {
+          if (!raw || typeof raw !== 'object' || !('type' in raw)) return;
+          const msg = raw as CoopMessage;
+          if (!settled) {
+            if (msg.type === 'JOIN_ACK' && Array.isArray(msg.partyMembers)) {
+              settled = true;
+              window.clearTimeout(timeout);
+              this.stopJoinRetry();
+              if (this.cancelPendingJoin === cancelJoin) {
+                this.cancelPendingJoin = null;
+              }
+              this.role = 'guest';
+              this.roomCode = code;
+              this.joining = false;
+              this.handshakeAcked = true;
+              this.error = null;
+              this.connections.set(conn.peer, conn);
+              this.applyRoster(msg.partyMembers);
+              this.startHeartbeat();
+              this.bindConnection(conn);
+              this.emitStatus();
+              resolve();
+            }
+            return;
+          }
+        });
 
         conn.on('open', () => {
-          window.clearTimeout(timeout);
+          if (settled) return;
           sendJoinHandshake(conn);
 
-          // 800ms join handshake retry up to 5x until host responds
+          // Retry handshake every 800ms while waiting for JOIN_ACK within the 5s timeout
           let retries = 0;
           this.stopJoinRetry();
           this.joinRetryTimer = window.setInterval(() => {
-            if (this.handshakeAcked || retries >= 5 || !conn.open) {
+            if (settled || this.handshakeAcked || retries >= 5 || !conn.open) {
               this.stopJoinRetry();
               return;
             }
             retries += 1;
             sendJoinHandshake(conn);
           }, 800);
+        });
 
-          this.emitStatus();
+        conn.on('close', () => {
           if (!settled) {
-            settled = true;
-            resolve();
+            failJoin(ROOM_NOT_FOUND_ERROR);
           }
         });
 
         conn.on('error', (err) => {
-          window.clearTimeout(timeout);
-          this.stopJoinRetry();
-          this.error = '호스트 연결에 실패했습니다.';
-          this.emitStatus();
           if (!settled) {
-            settled = true;
-            reject(err);
+            failJoin(ROOM_NOT_FOUND_ERROR, err);
           }
         });
       });
 
       peer.on('error', (err) => {
-        window.clearTimeout(timeout);
-        this.stopJoinRetry();
-        this.error = `접속 오류: ${err.type || '방을 찾을 수 없습니다.'}`;
-        this.emitStatus();
         if (!settled) {
-          settled = true;
-          reject(err);
+          if (err.type === 'peer-unavailable') {
+            failJoin(ROOM_NOT_FOUND_ERROR, err);
+          } else {
+            failJoin(ROOM_NOT_FOUND_ERROR, err);
+          }
         }
       });
     });
@@ -498,9 +597,15 @@ class CoopPeerManager {
   }
 
   public disconnect(): void {
+    if (this.cancelPendingJoin) {
+      const cancel = this.cancelPendingJoin;
+      this.cancelPendingJoin = null;
+      cancel();
+    }
     this.stopHeartbeat();
     this.stopJoinRetry();
     this.handshakeAcked = false;
+    this.joining = false;
     this.connections.forEach((c) => {
       try {
         c.close();

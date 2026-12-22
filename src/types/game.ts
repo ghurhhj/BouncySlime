@@ -719,6 +719,7 @@ export interface BossAltarState {
 
 export type CoopMessage =
   | { type: 'join_info'; peerId?: string; slimeId: SlimeId; name: string; isReady?: boolean }
+  | { type: 'JOIN_ACK'; partyMembers: LobbyMemberInfo[] }
   | { type: 'lobby_update'; peerId: string; slimeId: SlimeId; isReady: boolean; nickname: string }
   | { type: 'lobby_roster'; members: LobbyMemberInfo[] }
   | { type: 'start_game'; stageId: StageId; difficulty: DifficultyId; hostSlime: SlimeId }

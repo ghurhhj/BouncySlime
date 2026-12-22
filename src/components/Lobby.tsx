@@ -87,6 +87,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [joinCode, setJoinCode] = useState('');
   const [coopStatus, setCoopStatus] = useState<CoopStatus>(() => coopPeer.getStatus());
   const [coopBusy, setCoopBusy] = useState(false);
+  const [coopToast, setCoopToast] = useState<string | null>(null);
   const [qaOpen, setQaOpen] = useState(false);
   const [adminUnlocked, setAdminUnlocked] = useState<boolean>(() => isAdminSessionActive());
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
@@ -244,14 +245,32 @@ export const Lobby: React.FC<LobbyProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!coopToast) return;
+    const t = window.setTimeout(() => setCoopToast(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [coopToast]);
+
   const handleJoinRoom = async () => {
     soundEngine.unlock();
     soundEngine.playClick();
+    const cleaned = joinCode.trim().toUpperCase();
+    if (!/^[A-Z0-9]{4}$/.test(cleaned)) {
+      soundEngine.playPlayerHurt();
+      setCoopToast('❌ 4자리 영문/숫자 방 코드를 정확히 입력하세요.');
+      return;
+    }
+    setCoopToast(null);
     setCoopBusy(true);
     try {
-      await coopPeer.joinRoom(joinCode, save.selectedSlime);
-    } catch {
-      // status shows error
+      await coopPeer.joinRoom(cleaned, save.selectedSlime);
+    } catch (err: unknown) {
+      soundEngine.playPlayerHurt();
+      const msg =
+        err instanceof Error && err.message.startsWith('❌')
+          ? err.message
+          : '❌ 존재하지 않는 방 코드이거나 이미 종료된 방입니다.';
+      setCoopToast(msg);
     } finally {
       setCoopBusy(false);
     }
@@ -916,29 +935,44 @@ export const Lobby: React.FC<LobbyProps> = ({
                 {coopStatus.role === 'solo' ? (
                   <>
                     <button
-                      disabled={coopBusy}
+                      disabled={coopBusy || coopStatus.joining}
                       onClick={handleHostRoom}
                       className="pixel-btn w-full py-2.5 bg-[#0284c7] text-white text-sm cursor-pointer disabled:opacity-50"
                     >
-                      {coopBusy ? '생성 중...' : '방 만들기 (4자리 코드)'}
+                      {coopBusy && !coopStatus.joining ? '생성 중...' : '방 만들기 (4자리 코드)'}
                     </button>
                     <div className="flex gap-2">
                       <input
                         type="text"
                         maxLength={4}
+                        disabled={coopBusy || coopStatus.joining}
                         value={joinCode}
-                        onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                        onChange={(e) => {
+                          setJoinCode(e.target.value.toUpperCase());
+                          if (coopToast) setCoopToast(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !coopBusy && !coopStatus.joining) {
+                            void handleJoinRoom();
+                          }
+                        }}
                         placeholder="코드 4자리"
-                        className="flex-1 bg-[#0b0e17] border-2 border-[#334066] px-3 py-2 text-sm text-center tracking-widest uppercase text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                        className="flex-1 bg-[#0b0e17] border-2 border-[#334066] px-3 py-2 text-sm text-center tracking-widest uppercase text-[#f8fafc] focus:outline-none focus:border-[#38bdf8] disabled:opacity-60"
                       />
                       <button
-                        disabled={coopBusy || joinCode.length !== 4}
+                        type="button"
+                        disabled={coopBusy || coopStatus.joining}
                         onClick={handleJoinRoom}
-                        className="pixel-btn px-4 py-2 bg-[#7c3aed] text-white text-sm cursor-pointer disabled:opacity-50"
+                        className="pixel-btn px-4 py-2 bg-[#7c3aed] text-white text-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
                       >
-                        입장
+                        {coopStatus.joining ? '확인 중...' : '참가하기'}
                       </button>
                     </div>
+                    {coopStatus.joining && (
+                      <div className="px-3 py-2 bg-[#0f172a] border-2 border-[#38bdf8] text-[#7dd3fc] text-xs text-center">
+                        🔍 방 확인 및 연결 중... (최대 5초)
+                      </div>
+                    )}
                   </>
                 ) : (
                   <div className="bg-[#0e1320] border-2 border-[#38bdf8] p-3 flex flex-col gap-2.5 text-xs">
@@ -1075,6 +1109,23 @@ export const Lobby: React.FC<LobbyProps> = ({
           <SkillShopTab save={save} onUpdateSave={onUpdateSave} />
         )}
       </main>
+
+      {coopToast && (
+        <div
+          role="alert"
+          className="fixed top-20 right-6 z-[70] max-w-sm px-4 py-2.5 bg-[#450a0a] border-[3px] border-[#ef4444] shadow-[0_4px_0_#11131a] text-[#fee2e2] text-xs leading-snug flex items-start gap-2"
+        >
+          <span className="flex-1">{coopToast}</span>
+          <button
+            type="button"
+            onClick={() => setCoopToast(null)}
+            aria-label="오류 알림 닫기"
+            className="text-[#fca5a5] hover:text-white leading-none text-sm cursor-pointer"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {deckWarning && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-5 py-2.5 bg-[#7f1d1d] border-[4px] border-[#fde047] text-[#fefce8] text-sm pixel-text-outline-sm">

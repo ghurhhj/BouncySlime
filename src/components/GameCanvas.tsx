@@ -2710,23 +2710,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
 
-    let last = performance.now();
-    let raf = 0;
     let lastMoveX = 0;
     let isCurrentlyMoving = false;
 
-    const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
-      const rawDt = (now - last) / 1000;
-      last = now;
-      const dt = Math.min(0.05, Math.max(0.001, rawDt));
-
+    const updateSimulation = (dt: number) => {
       const w = worldRef.current;
-      const canvas = canvasRef.current;
-      if (!w || !canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.imageSmoothingEnabled = false;
+      if (!w) return;
 
       const p = w.player;
       // M world map runs in REAL TIME without pausing player or enemies!
@@ -5870,6 +5859,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
       }
+    };
+
+    const drawFrame = (dt: number) => {
+      const w = worldRef.current;
+      const canvas = canvasRef.current;
+      if (!w || !canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.imageSmoothingEnabled = false;
+      const p = w.player;
 
       // ===== RENDER 16-BIT PIXEL ARENA =====
       const cw = canvas.width;
@@ -7293,10 +7292,98 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
 
-    raf = requestAnimationFrame(tick);
+    // Never auto-pause in Co-op mode on window blur/visibilitychange;
+    // only clear stuck movement keys so the player stops cleanly when Alt+Tabbing out.
+    const onWindowBlur = () => {
+      keysRef.current.clear();
+    };
+    window.addEventListener('blur', onWindowBlur);
+
+    let raf = 0;
+    let rafLast = performance.now();
+    let tickWorker: Worker | null = null;
+    let tickWorkerUrl: string | null = null;
+    let fallbackInterval: number | null = null;
+
+    const isCoopHost = mode === 'host';
+
+    if (isCoopHost) {
+      // Inline Blob Web Worker (60Hz / 16.67ms) keeps Host simulation, AI, projectiles,
+      // timers, and PeerJS world_snap broadcasts running even in background/minimized tabs.
+      let simLast = performance.now();
+      const runHostSimStep = () => {
+        const now = performance.now();
+        const rawDt = (now - simLast) / 1000;
+        simLast = now;
+        const dt = Math.min(rawDt, 0.05);
+        updateSimulation(Math.max(0.001, dt));
+      };
+
+      const TICK_WORKER_SRC = `
+        let timer = null;
+        self.onmessage = (e) => {
+          if (e.data === 'start') {
+            if (timer !== null) clearInterval(timer);
+            timer = setInterval(() => self.postMessage('tick'), 1000 / 60);
+          } else if (e.data === 'stop') {
+            if (timer !== null) {
+              clearInterval(timer);
+              timer = null;
+            }
+          }
+        };
+      `;
+
+      try {
+        const blob = new Blob([TICK_WORKER_SRC], { type: 'application/javascript' });
+        tickWorkerUrl = URL.createObjectURL(blob);
+        tickWorker = new Worker(tickWorkerUrl);
+        tickWorker.onmessage = () => runHostSimStep();
+        tickWorker.postMessage('start');
+      } catch {
+        fallbackInterval = window.setInterval(runHostSimStep, 1000 / 60);
+      }
+
+      const renderOnlyLoop = (now: number) => {
+        raf = requestAnimationFrame(renderOnlyLoop);
+        const rawDt = (now - rafLast) / 1000;
+        rafLast = now;
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+        drawFrame(dt);
+      };
+      raf = requestAnimationFrame(renderOnlyLoop);
+    } else {
+      const tick = (now: number) => {
+        raf = requestAnimationFrame(tick);
+        const rawDt = (now - rafLast) / 1000;
+        rafLast = now;
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+        updateSimulation(dt);
+        drawFrame(dt);
+      };
+      raf = requestAnimationFrame(tick);
+    }
 
     return () => {
       cancelAnimationFrame(raf);
+      if (tickWorker) {
+        try {
+          tickWorker.postMessage('stop');
+          tickWorker.terminate();
+        } catch {
+          // ignore
+        }
+        tickWorker = null;
+      }
+      if (tickWorkerUrl) {
+        URL.revokeObjectURL(tickWorkerUrl);
+        tickWorkerUrl = null;
+      }
+      if (fallbackInterval !== null) {
+        window.clearInterval(fallbackInterval);
+        fallbackInterval = null;
+      }
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', resize);
